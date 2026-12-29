@@ -130,6 +130,60 @@ struct Instrument
         }
     }
 };
+struct TrackMix
+{
+    std::atomic<float> db{0}, peak{0};
+    std::atomic<bool> mute{false},solo{false};
+    SmoothedValue<float> level;
+    float display=0;
+    float target(bool anySolo) const
+    {
+        return mute || (anySolo && !solo) ? 0.f : Decibels::decibelsToGain(db.load(),-60.f);
+    }
+    void prepare(double sr,bool anySolo)
+    {
+        level.reset(sr,.01);
+        level.setCurrentAndTargetValue(target(anySolo));
+    }
+    static void report(std::atomic<float>& meter,float value)
+    {
+        auto old=meter.load();
+        while(old<value && !meter.compare_exchange_weak(old,value)){}
+    }
+    void process(AudioBuffer<float>& b,int start,int n,bool anySolo)
+    {
+        level.setTargetValue(target(anySolo));
+        auto channels=b.getArrayOfWritePointers();
+        for(int i=0;i<n;++i){
+            float g=level.getNextValue();
+            for(int c=0;c<b.getNumChannels();++c)channels[c][start+i]*=g;
+        }
+        report(peak,b.getMagnitude(start,n));
+    }
+};
+static bool checkMix()
+{
+    TrackMix a,b;
+    AudioBuffer<float> buf(2,512);
+    for(int mask=0;mask<16;++mask){
+        a.mute=(mask&1)!=0;b.mute=(mask&2)!=0;
+        a.solo=(mask&4)!=0;b.solo=(mask&8)!=0;
+        const bool solo=a.solo||b.solo;
+        a.prepare(48000,solo);b.prepare(48000,solo);
+        auto test=[&](TrackMix& m,bool active){
+            for(int c=0;c<2;++c)FloatVectorOperations::fill(buf.getWritePointer(c),c?.25f:.5f,512);
+            m.process(buf,0,512,solo);
+            return m.peak.exchange(0)==(active?.5f:0.f)&&buf.getSample(1,511)==(active?.25f:0.f);
+        };
+        if(!test(a,!(mask&1)&&(mask&12)!=8)||!test(b,!(mask&2)&&(mask&12)!=4))return false;
+    }
+    a.mute=false;a.solo=false;a.db=-6;
+    a.prepare(48000,false);
+    if(std::abs(a.level.getCurrentValue()-.501187f)>.00001f)return false;
+    a.db=-60;
+    a.process(buf,0,512,false);
+    return a.level.getCurrentValue()==0;
+}
 class Studio final : public AudioAppComponent, private Timer, public FileDragAndDropTarget
 {
     AudioFormatManager formats;
@@ -159,7 +213,93 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     int64 started=0;
     int failures=0;
     String currentScan;
-    int left() const {return 153;}
+    TrackMix tracks[2];
+    Slider fader[2];
+    AudioBuffer<float> musicBus;
+    std::atomic<float> master[2]{};
+    float outPeak[2]{};
+    int clipTicks=0;
+    void refreshMix()
+    {
+        for(int i=0;i<2;++i){
+            auto& m=tracks[i];auto k=String(i);
+            accent("solo"+k,m.solo);accent("mute"+k,m.mute);
+            if(m.mute)buttons["mute"+k]->setColour(TextButton::buttonColourId,Colour(0xffff7569));
+        }
+    }
+    void setupMix()
+    {
+        for(int i=0;i<2;++i){
+            auto k=String(i);
+            auto& f=fader[i];addAndMakeVisible(f);
+            f.setName(i?"Musik":String(L"Hörspiel"));
+            f.setSliderStyle(Slider::LinearHorizontal);
+            f.setRange(-60,12,.1);f.setSkewFactorFromMidPoint(-12);
+            f.setDoubleClickReturnValue(true,0);
+            f.setTextBoxStyle(Slider::TextBoxRight,false,68,24);
+            f.setColour(Slider::trackColourId,i?gold:mint);
+            f.setColour(Slider::thumbColourId,i?gold:mint);
+            f.setColour(Slider::textBoxOutlineColourId,Colours::transparentBlack);
+            f.textFromValueFunction=[](double db){return db<=-60?String(L"−∞ dB"):(db>0?"+":"")+String(db,1)+" dB";};
+            f.setValue(0,dontSendNotification);
+            f.onValueChange=[this,i]{tracks[i].db=(float)fader[i].getValue();};
+            button("solo"+k,"S",[this,i]{tracks[i].solo=!tracks[i].solo;refreshMix();});
+            button("mute"+k,"M",[this,i]{tracks[i].mute=!tracks[i].mute;refreshMix();});
+            buttons["solo"+k]->setTitle("Solo "+f.getName());
+            buttons["mute"+k]->setTitle("Mute "+f.getName());
+        }
+        refreshMix();
+    }
+    void mixLayout()
+    {
+        for(int i=0;i<2;++i){
+            int px=openRack?32+i*345:32,y=openRack?537:230+i*86;
+            int w=openRack?329:194;
+            fader[i].setBounds(px,y+28,w,27);
+            for(auto id:{"solo","mute"}){
+                auto& b=*buttons.at(String(id)+String(i));
+                b.setBounds(px+w-(String(id)=="solo"?70:34),y,32,25);
+                b.setVisible(true);
+            }
+        }
+        info.setBounds(24,getHeight()-38,getWidth()-396,27);
+    }
+    void meterTick()
+    {
+        for(int i=0;i<2;++i){
+            auto& m=tracks[i];
+            m.display=jmax(m.display*.89f,m.peak.exchange(0));
+            float peak=master[i].exchange(0);
+            outPeak[i]=jmax(outPeak[i]*.89f,peak);
+            if(peak>=1.f)clipTicks=45;
+        }
+        if(clipTicks>0)--clipTicks;
+    }
+    void mixPaint(Graphics& g)
+    {
+        auto meter=[&](int px,int y,int w,float value,Colour col){
+            g.setColour(Colour(0xff0d1011));g.fillRect(px,y,w,6);
+            float db=Decibels::gainToDecibels(value,-60.f);
+            int lit=jlimit(0,w,roundToInt(w*(db+60.f)/60.f));
+            g.setColour(db>=0?Colour(0xffff6655):db>=-6?gold:col);
+            g.fillRect(px,y,lit,6);
+        };
+        for(int i=0;i<2;++i){
+            int px=openRack?32+i*345:32,y=openRack?537:230+i*86;
+            int w=openRack?329:194;
+            g.setFont(FontOptions(15.f));g.setColour(i?gold:mint);
+            g.drawText(i?"MUSIK":String(L"HÖRSPIEL"),px+4,y,116,25,Justification::centredLeft);
+            meter(px+4,y+56,w-8,tracks[i].display,i?gold:mint);
+        }
+        int px=getWidth()-342,y=getHeight()-34;
+        g.setColour(clipTicks?Colour(0xffff6655):Colours::silver);g.setFont(FontOptions(14.f));
+        g.drawText(clipTicks?"CLIP":"OUT",px,y,42,18,Justification::centredLeft);
+        for(int i=0;i<2;i++)meter(px+45,y+i*10,185,outPeak[i],mint);
+        float db=Decibels::gainToDecibels(jmax(outPeak[0],outPeak[1]),-60.f);
+        g.setColour(Colours::silver);
+        g.drawText(db<=-60?String(L"−∞ dB"):String(db,1)+" dB",px+237,y,70,18,Justification::centredLeft);
+    }
+    int left() const {return 238;}
     int width() const {return getWidth()-left()-26;}
     float x(double t) const {return float(left()+width()*(t-scroll)*zoom/scene.length);}
     double seconds(float px) const {return jlimit(0.,scene.length,scroll+(px-left())*scene.length/(zoom*width()));}
@@ -232,6 +372,11 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     {
         XmlElement root("Scene");
         root.setAttribute("file",sound.getFullPathName());root.setAttribute("a",scene.a);root.setAttribute("b",scene.b);
+        for(int i=0;i<2;++i){
+            root.setAttribute("db"+String(i),(double)tracks[i].db.load());
+            root.setAttribute("mute"+String(i),tracks[i].mute.load());
+            root.setAttribute("solo"+String(i),tracks[i].solo.load());
+        }
         for(auto q:scene.curve){auto* e=root.createNewChildElement("Point");e->setAttribute("t",q.t);e->setAttribute("v",q.v);}
         for(auto m:scene.marks){auto* e=root.createNewChildElement("Marker");e->setAttribute("t",m.t);e->setAttribute("name",m.label);e->setAttribute("note",m.note);}
         status(root.writeTo(f)?String(L"Szene gespeichert · ")+f.getFileName():"Speichern fehlgeschlagen");
@@ -247,6 +392,13 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         }else{play(false);transport.setSource(nullptr);reader.reset();wave.clear();sound=File();seek(0);}
         const ScopedLock l(lock);
         if(path.isEmpty())scene=Scene{};
+        for(int i=0;i<2;++i){
+            double v=root->getDoubleAttribute("db"+String(i));
+            fader[i].setValue(std::isfinite(v)?jlimit(-60.,12.,v):0.,sendNotificationSync);
+            tracks[i].mute=root->getBoolAttribute("mute"+String(i));
+            tracks[i].solo=root->getBoolAttribute("solo"+String(i));
+        }
+        refreshMix();
         double a=root->getDoubleAttribute("a"),b=root->getDoubleAttribute("b");
         if(a>=0 && b<=scene.length && b-a>=.05){scene.a=a;scene.b=b;}
         std::vector<PointGain> points;
@@ -297,6 +449,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             }
         }
         const ScopedLock l(lock);
+        meterTick();
         if(!running)buttons["play"]->setButtonText("Play");
         if(running && (pos<scroll || x(pos)>getWidth()-26))scroll=jmin(pos.load(),scene.length-scene.length/zoom);
         repaint();
@@ -453,6 +606,7 @@ public:
             button("remove"+k,"Entfernen",[this,i]{eject(i);});
             refreshSlot(i);
         }
+        setupMix();
         setSize(1160,680);
         auto settings=parseXML(dataFile("device.xml"));
         setAudioChannels(0,2,settings.get());
@@ -469,6 +623,8 @@ public:
     void prepareToPlay(int n,double sr) override
     {
         const ScopedLock l(lock);rate=sr;samples=n;transport.prepareToPlay(n,sr);
+        musicBus.setSize(2,jmax(8192,n));
+        for(auto& t:tracks)t.prepare(sr,tracks[0].solo||tracks[1].solo);
         for(auto& s:rack)s.prepare(sr,n);
     }
     void releaseResources() override
@@ -481,7 +637,19 @@ public:
         out.clearActiveBufferRegion();
         const ScopedTryLock l(lock);if(!l.isLocked())return;
         if(running && reader)transport.getNextAudioBlock(out);
-        for(auto& s:rack)s.render(out,rate,pos,running,scene);
+        int n=out.numSamples,offset=out.startSample;
+        const bool solo=tracks[0].solo||tracks[1].solo;
+        tracks[0].process(*out.buffer,offset,n,solo);
+        if(n<=musicBus.getNumSamples()){
+            musicBus.clear(0,n);
+            AudioSourceChannelInfo music(&musicBus,0,n);
+            for(auto& s:rack)s.render(music,rate,pos,running,scene);
+            tracks[1].process(musicBus,0,n,solo);
+            for(int c=0;c<jmin(2,out.buffer->getNumChannels());++c){
+                out.buffer->addFrom(c,offset,musicBus,c,0,n);
+                TrackMix::report(master[c],out.buffer->getMagnitude(c,offset,n));
+            }
+        }
         if(running){
             pos=pos.load()+out.numSamples/rate;
             if(loop && pos>=scene.b){pos=scene.a;transport.setPosition(pos);if(reader)transport.start();}
@@ -509,7 +677,7 @@ public:
         };
         place("audio",w-583,20,105);place("open",w-470,20,79);place("save",w-383,20,92);place("rack",w-283,20,135);place("load",w-140,20,114);
         place("play",26,88,73);place("stop",107,88,73);place("loop",188,88,73);
-        info.setBounds(24,getHeight()-44,w-48,30);
+        mixLayout();
         title.setVisible(!openRack);instruction.setVisible(!openRack);
         if(openRack){
             place("scan",w-383,88,118);place("folder",w-257,88,99);place("store",w-150,88,124);
@@ -531,18 +699,19 @@ public:
             g.setColour(col);g.setFont(FontOptions(size));g.drawText(s,px,y,w,26,Justification::centredLeft);
         };
         text("STROMCARPENTER",26,13,300,gold,23);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.2.1 DEV",27,37,310,mint,12);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.2.2 DEV",27,37,310,mint,12);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
+            mixPaint(g);
             for(int i=0;i<8;i++)text("0"+String(i+1),31,158+i*49,40,gold);
-            text(String(L"Testton spielt einzeln. Halteton folgt beim Abspielen dem Musikbereich und der Intensitätskurve."),26,556,getWidth()-60,mint);
+            text("S   Solo       M   Mute",728,537,264,Colours::silver);
             return;
         }
         g.setColour(panel);g.fillRect(26,149,getWidth()-52,340);
-        text("MARKER",40,196,105,gold);text(String(L"HÖRSPIEL"),40,264,105,mint);
-        text("MUSIK",40,347,105,gold);text(String(L"INTENSITÄT"),40,413,110,gold);
+        text("MARKER",40,196,105,gold);mixPaint(g);
+        text(String(L"INTENSITÄT"),40,413,110,gold);
         text(String(scene.a,2)+String(L" – ")+String(scene.b,2)+" s",40,445,110,Colours::silver,12);
-        text(String(L"Leertaste   Play / Pause       M   Marker       L   Loop       Mausrad   Scrollen       Rechtsklick   Kurvenpunkt löschen"),26,559,getWidth()-60,Colours::silver,14);
+        text(String(L"S   Solo    M   Mute      Doppelklick auf Regler   0 dB      Leertaste   Play / Pause      Taste M   Marker      L   Loop"),26,559,getWidth()-60,Colours::silver,14);
         g.reduceClipRegion(left(),149,width()+1,340);
         for(int i=0;i<=10;i++){
             float xx=float(left()+i*width()/10);g.setColour(Colours::white.withAlpha(.08f));g.drawVerticalLine((int)xx,149,489);
@@ -610,7 +779,7 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.2.1 DEV",ink,allButtons){
+        Window():DocumentWindow("STROMCARPENTER 0.2.2 DEV",ink,allButtons){
             setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
             setContentOwned(new ScaledView(new Studio(),1040,640),false);
             auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
@@ -624,7 +793,7 @@ class App final:public JUCEApplication
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.2.1";}
+    const String getApplicationVersion() override{return "0.2.2";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
         if(args[0]=="--selftest"){
@@ -642,6 +811,7 @@ public:
                     setApplicationReturnValue(4);quit();return;
                 }
             }
+            if(!checkMix()){setApplicationReturnValue(5);quit();return;}
             Scene s;VST3PluginFormat fmt;
             KnownPluginList testList;
             AudioFormatManager fm;fm.registerBasicFormats();

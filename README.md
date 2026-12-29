@@ -1,5 +1,5 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.2.1 DEV · Windows x64
+Analog Horror Scoring System · 0.2.2 DEV · Windows x64
 
 Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum Testen von Instrumenten, Timing und Lautstärkeverläufen. Sie erzeugt noch keine Kompositionen.
 
@@ -12,6 +12,12 @@ Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum 
 5. Für die Wiedergabe **Halteton** einschalten. **Rack sichern** drücken und die Instrumentenansicht mit **Instrumente / 8** wieder zuklappen. Das Rack lässt sich auch ohne Hörspiel auf einer 30-Sekunden-Zeitleiste ausprobieren.
 6. Eine kurze WAV-, AIFF-, FLAC- oder MP3-Datei hineinziehen. In die Wellenform klicken und **Start setzen** sowie **Ende setzen** verwenden oder an den goldenen Rändern ziehen. Mit **Play** abspielen. Die gewählten Instrumente halten jeweils eine Note. Die Kurve steuert deren gemeinsame Lautstärke. Ein perkussives Preset kann schon vor dem Ende verstummen.
 7. App schließen und neu starten. Klang, Tonhöhe und Halteton prüfen. Die Wiederherstellung hängt vom gespeicherten Plugin-Zustand und den verfügbaren Lizenzen und Samples ab.
+
+## Hörspiel und Musik mischen
+
+Die beiden Regler links sind auch im Rack verfügbar. Doppelklick stellt 0 dB wieder her. Ganz links ist die Spur stumm. S schaltet solo, M schaltet stumm und hat Vorrang. Testton und Halteton laufen beide über Musik. Szenen speichern beide Regler und Schalter. Alte Szenen starten bei 0 dB.
+
+Die Spurpegel zeigen das Signal nach Lautstärke und Schaltern. OUT zeigt beide Ausgangskanäle. Bei rotem CLIP die Spuren leiser stellen. Die Anzeige ist ein Spitzenwertmesser ohne Limiter.
 
 ## Fenstergröße und Schrift
 
