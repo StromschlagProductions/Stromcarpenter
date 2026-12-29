@@ -184,6 +184,7 @@ static bool checkMix()
     a.process(buf,0,512,false);
     return a.level.getCurrentValue()==0;
 }
+#include "Probe.h"
 class Studio final : public AudioAppComponent, private Timer, public FileDragAndDropTarget
 {
     AudioFormatManager formats;
@@ -568,6 +569,14 @@ public:
         title.onTextChange=[this]{if(selected>=0)scene.marks[(size_t)selected].label=title.getText();};
         instruction.onTextChange=[this]{if(selected>=0)scene.marks[(size_t)selected].note=instruction.getText();};
         select(-1);
+        button("astra","Astra-Test",[this]{
+            DialogWindow::LaunchOptions o;
+            o.content.setOwned(new ScaledView(new probe::Panel(sound,scene.a,scene.b),660,433));
+            o.dialogTitle="STROMCARPENTER  /  Codex";
+            o.dialogBackgroundColour=panel;o.useNativeTitleBar=true;o.resizable=true;
+            o.launchAsync()->setResizeLimits(540,370,8192,8192);
+        });
+        buttons["astra"]->setColour(TextButton::textColourOffId,mint);
         button("load","Audio laden",[this]{choose(0);});
         button("open",String(L"Öffnen"),[this]{choose(2);});
         button("save","Speichern",[this]{choose(3);});
@@ -675,7 +684,7 @@ public:
         auto place=[this](String id,int px,int py,int size){
             auto& b=*buttons.at(id);b.setBounds(px,py,size,34);b.setVisible(true);
         };
-        place("audio",w-583,20,105);place("open",w-470,20,79);place("save",w-383,20,92);place("rack",w-283,20,135);place("load",w-140,20,114);
+        place("astra",w-691,20,100);place("audio",w-583,20,105);place("open",w-470,20,79);place("save",w-383,20,92);place("rack",w-283,20,135);place("load",w-140,20,114);
         place("play",26,88,73);place("stop",107,88,73);place("loop",188,88,73);
         mixLayout();
         title.setVisible(!openRack);instruction.setVisible(!openRack);
@@ -699,7 +708,7 @@ public:
             g.setColour(col);g.setFont(FontOptions(size));g.drawText(s,px,y,w,26,Justification::centredLeft);
         };
         text("STROMCARPENTER",26,13,300,gold,23);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.2.2 DEV",27,37,310,mint,12);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.2.3 DEV",27,37,310,mint,12);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             mixPaint(g);
@@ -779,7 +788,7 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.2.2 DEV",ink,allButtons){
+        Window():DocumentWindow("STROMCARPENTER 0.2.3 DEV",ink,allButtons){
             setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
             setContentOwned(new ScaledView(new Studio(),1040,640),false);
             auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
@@ -793,10 +802,19 @@ class App final:public JUCEApplication
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.2.2";}
+    const String getApplicationVersion() override{return "0.2.3";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
+#if JUCE_WINDOWS
+        if(args[0]=="--probe-mock"){setApplicationReturnValue(probe::mockServer());quit();return;}
+#endif
         if(args[0]=="--selftest"){
+#if JUCE_WINDOWS
+            probe::Worker test;
+            test.exe=File::getSpecialLocation(File::currentExecutableFile);test.mock=true;
+            test.run();
+            if(!test.passed){setApplicationReturnValue(6);quit();return;}
+#endif
             if(String(L"Plugin öffnen HÖRSPIEL ÄäÖöÜüß – ·")!=String::fromUTF8("Plugin öffnen HÖRSPIEL ÄäÖöÜüß – ·")){
                 setApplicationReturnValue(3);quit();return;
             }

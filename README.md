@@ -1,7 +1,18 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.2.2 DEV · Windows x64
+Analog Horror Scoring System · 0.2.3 DEV · Windows x64
 
 Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum Testen von Instrumenten, Timing und Lautstärkeverläufen. Sie erzeugt noch keine Kompositionen.
+
+## Astra-Test (experimentell)
+
+Nach dem Entpacken die EXE starten und oben **Astra-Test** öffnen. Den angezeigten Programmpfad prüfen. Falls nötig über **CLI wählen** die installierte Codex-Kommandozeile (codex.exe) auswählen. Der manuelle Pfad wird unter %APPDATA%/StromCarpenter/codex-path.txt gespeichert. Die Desktop-Oberfläche selbst ist kein CLI-Ersatz.
+
+1. **Signaltest** sendet eine neue sieben Sekunden lange Test-WAV mit sechs zufällig kurzen oder langen Signalen an OpenAI. Die Folge bleibt im Prüfprogramm. Die Rückmeldung zeigt Soll und Antwort. Bei einem Fehler den Text im Ergebnisfeld kopieren. Ein einzelner Treffer ist noch kein Beleg für musikalische Qualität.
+2. **Szene hören** ist optional. Erst eine kurze eigene WAV laden, Musikbereich markieren und den Testdialog neu öffnen. Der Button sendet die ersten maximal zwölf Sekunden ab dem angezeigten Musikstart zur Analyse, ohne Instrumente und unabhängig von Mute. Die Datei wird für den Test in mono mit 24 kHz aufbereitet. Zeiten in der Antwort beziehen sich auf den Ausschnitt. Nur Material verwenden, für das die Übertragung erlaubt ist.
+
+Jeder Klick startet einen separaten lokalen Codex App Server über Standard-Ein- und Ausgabe. Die App prüft die aktive ChatGPT-Anmeldung, das Modell mit Audioeingang sowie die isolierte Sitzung und erwartet eine strukturierte Antwort. Kein Ausweichen auf API-Schlüssel oder ein älteres Modell. Codex-Nutzung zählt zum bestehenden Kontingent. Verfügbarkeit hängt von Version, Anmeldung und Freischaltung ab. Die App liest keine Token-Dateien. Die temporäre Test-WAV wird bei regulärem Testende gelöscht. Abbrechen kann eine bereits erfolgte Übertragung nicht zurückholen. Keine Änderungen an anderen Codex-Sitzungen oder Studio Pro.
+
+Der Windows-Selbsttest spielt das Protokoll mit einem lokalen Testprozess ohne Netzwerk durch. Er prüft keine echte Astra-Anmeldung. Automatische Komposition ist noch nicht enthalten.
 
 ## Erste Hörprobe
 
@@ -35,7 +46,7 @@ An der goldenen Ecke unten rechts ziehen. Hauptfenster und Audioeinstellungen sk
 
 Das Rack gilt für alle Szenen. Bei regulärem Schließen werden die Plugin-Zustände unter %APPDATA%/StromCarpenter gesichert. Dort liegen auch der Instrumentenkatalog und die Audiokonfiguration. Bei unvollständiger Wiederherstellung bleibt das vorherige Rack geschützt. **Rack sichern** ersetzt es bewusst und legt dann eine Sicherung an. Nach einem Absturz beim Wiederherstellen startet die App einmal ohne Rack. Bei Bedarf vor dem Start rack.xml umbenennen.
 
-Das Programm enthält keine Plugins, Audiodateien, Lizenzschlüssel oder KI-Anbindung. Geladene Instrumente laufen im Hauptprozess und können eigene Lizenz- oder Netzwerkdienste verwenden. Nur die Suche ist prozessgetrennt. Kein WAV- oder MIDI-Export, keine DAW-Synchronisation. Loop und Halteton sind für Hörproben gedacht.
+Das Programm enthält keine Plugins, Audiodateien, Lizenzschlüssel oder eingebettete KI-Modelle. Geladene Instrumente laufen im Hauptprozess und können eigene Lizenz- oder Netzwerkdienste verwenden. Nur die Suche ist prozessgetrennt. Kein WAV- oder MIDI-Export, keine DAW-Synchronisation. Loop und Halteton sind für Hörproben gedacht.
 
 ## Entwicklung
 
