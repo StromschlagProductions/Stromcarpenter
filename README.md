@@ -1,7 +1,18 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.3.0 DEV · Windows x64
+Analog Horror Scoring System · 0.4.0 DEV · Windows x64
 
-Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum Testen von Instrumenten, Timing und Lautstärkeverläufen. Sie erzeugt noch keine Kompositionen.
+Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die experimentelle Kompositionsfunktion lässt Astra über die lokale Codex-CLI einen eigenen MIDI-Übergang schreiben. Die Klangerzeugung übernehmen die geladenen Instrumente.
+
+## Erster Übergang mit Astra
+
+1. Zwei bis drei Instrumente laden, etwa Bass, Fläche und einen hellen Synth. Jedes Preset mit **Testton** prüfen und bei Bedarf dessen Tonhöhe ändern. Alle belegten Slots stehen Astra zur Verfügung. Halteton ist dafür entbehrlich.
+2. Schnitt setzen und Musikbereich einstellen (1 bis 120 Sekunden). Mit dem Mausrad am Mauszeiger zoomen, mit Umschalt+Rad verschieben. Die graue Fläche zeigt die Musikgrenzen.
+3. Stimmung A und B nach Wunsch eintragen. Für genauere Regie im Musikbereich **+ Marker** klicken und die Anweisung eintragen.
+4. **Komponieren** und die Übertragung bestätigen. Die App sendet bis zu sechs Sekunden Originalton direkt vor CUT A und nach CUT B, unabhängig von Mute und den Musikgrenzen, sowie pro geladenem Slot zwei Sekunden Testton. Sie übermittelt auch die Testtonhöhen, Stimmungen, Markertexte im Musikbereich, Zeitvorgaben und Intensitätskurve. Codex-Kontingent wird genutzt. Während der Aufnahme keine Presets verstellen. Abbrechen kann eine bereits erfolgte Übermittlung nicht zurückholen.
+5. Sobald die Notenzahl erscheint, **Anhören** drücken. Die Noten steuern die Slots per Tonhöhe, Start, Dauer und Anschlagstärke. Die Kurve regelt die Lautstärke. Die Komposition hat Vorrang vor Haltetönen. Änderungen an der Musikdauer skalieren das Timing proportional. Nach größeren Änderungen erneut komponieren.
+6. **Speichern** sichert die Noten in der Szene. Das Rack bleibt separat und global. Bei späterer Wiedergabe die gleichen Presets in den gleichen Slots verwenden. Vor einem neuen Versuch den bisherigen Stand separat speichern.
+
+Die Kompositionsanweisung in Score.h verdichtet ausgewählte Verfahren aus den STROMSCORE-Archiven [John Carpenter](https://github.com/StromschlagProductions/Stromscore-vst/tree/e4212777/docs/research/john-carpenter) und [Dark Synth](https://github.com/StromschlagProductions/Stromscore-vst/tree/e4212777/docs/research/dark-synth). Die App lädt keine Vorlagen oder fremden MIDI-Dateien. WAV-Export ist noch offen.
 
 ## Szenenwechsel ausprobieren
 
@@ -10,7 +21,7 @@ Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum 
 3. Bereits vorhandene Stille lässt sich auslassen. Den mintfarbenen Strich **CUT B** nach rechts bis zum hörbaren Beginn von B ziehen und loslassen. Die ausgesparte Zeit steht beim Ziehen unten. B rückt beim Loslassen an das Ende der gewählten Pause. **CUT A** nach links ziehen, um zusätzlich das Ende von A zu kürzen. Zum Korrigieren jeweils in Gegenrichtung ziehen. **Schnitt weg** stellt die Originalaufnahme wieder her.
 4. Die goldenen Griffe **MUSIC IN** und **MUSIC OUT** steuern die Überlappungen. Vorgabe sind bis zu vier Sekunden vor und acht Sekunden nach der Pause. Links steht die Musikdauer mit allen drei Anteilen.
 5. Im Instrumentenrack einen Halteton aktivieren. Zurück in der Timeline **Anhören** drücken. **Loop** wiederholt den Musikbereich. Ohne Halteton ist die Pause still.
-6. **Speichern** hält den Schnitt und die beiden Stimmungen in einer .carpenter-Datei fest. Die Stimmungen und Markertexte dienen vorerst als Notizen. Pro Datei ist ein Schnitt möglich. Die Audiodatei bleibt unverändert. Der Astra-Test verwendet weiterhin das Original inklusive eventuell übersprungener Stille.
+6. **Speichern** hält den Schnitt und die beiden Stimmungen in einer .carpenter-Datei fest. Die Stimmungen und Markertexte fließen beim nächsten Komponieren ein. Pro Datei ist ein Schnitt möglich. Die Audiodatei bleibt unverändert. Der Astra-Test verwendet weiterhin das Original inklusive eventuell übersprungener Stille.
 
 Logo und Selawik Bold stammen aus Stromclip. Die Lizenz der Schrift liegt als OFL.txt bei.
 
@@ -25,7 +36,7 @@ Jeder Klick startet einen separaten lokalen Codex App Server über Standard-Ein-
 
 Die isolierte Sitzung wird mit einer explizit leeren Umgebungsliste gestartet. Im Fehlerfall zeigt die App den Codex-Fehlertext an. Vor der Weitergabe auf persönliche Angaben prüfen.
 
-Der Windows-Selbsttest spielt das Protokoll mit einem lokalen Testprozess ohne Netzwerk durch. Er prüft keine echte Astra-Anmeldung. Automatische Komposition ist noch nicht enthalten.
+Der Windows-Selbsttest spielt das Protokoll mit einem lokalen Testprozess ohne Netzwerk durch. Er prüft keine echte Astra-Anmeldung. Er prüft die Kompositionsantwort mit einer einzelnen Testnote.
 
 ## Erste Hörprobe
 
@@ -50,7 +61,7 @@ An der goldenen Ecke unten rechts ziehen. Hauptfenster und Audioeinstellungen sk
 ## Bedienung
 
 - Leertaste startet und pausiert. L schaltet den Loop im Musikbereich, M setzt einen Marker. Nach Texteingaben zuerst in die Timeline klicken.
-- Marker durch Ziehen am Namen verschieben. Darunter lassen sich Name und Anweisung eintragen. Anweisungen sind bislang Notizen.
+- Marker durch Ziehen am Namen verschieben. Darunter lassen sich Name und Anweisung eintragen. Marker außerhalb der Musikgrenzen werden nicht an Astra geschickt.
 - Klick in die Intensitätskurve fügt einen Punkt ein. Zum Verschieben ziehen, zum Löschen rechts klicken. Die Positionen sind relativ zum Musikbereich.
 - Mit + und − die Ansicht um die Abspielposition vergrößern oder verkleinern. Mausrad zum Scrollen.
 - Vor dem Öffnen einer neuen Szene oder Schließen die Szene speichern. Es gibt keine automatische Szenensicherung. Die Datei .carpenter enthält Marker, Kurve und den absoluten Audio-Dateipfad. Die Aufnahme am ursprünglichen Ort belassen. Browserprojekte im Format .strom werden nicht importiert.
