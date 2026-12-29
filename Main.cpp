@@ -708,7 +708,7 @@ public:
             g.setColour(col);g.setFont(FontOptions(size));g.drawText(s,px,y,w,26,Justification::centredLeft);
         };
         text("STROMCARPENTER",26,13,300,gold,23);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.2.3 DEV",27,37,310,mint,12);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.2.4 DEV",27,37,310,mint,12);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             mixPaint(g);
@@ -788,7 +788,7 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.2.3 DEV",ink,allButtons){
+        Window():DocumentWindow("STROMCARPENTER 0.2.4 DEV",ink,allButtons){
             setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
             setContentOwned(new ScaledView(new Studio(),1040,640),false);
             auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
@@ -802,7 +802,7 @@ class App final:public JUCEApplication
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.2.3";}
+    const String getApplicationVersion() override{return "0.2.4";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
 #if JUCE_WINDOWS
