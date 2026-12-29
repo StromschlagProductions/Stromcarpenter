@@ -100,9 +100,12 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     CriticalSection lock;
     Scene scene;
     File sound;
-    double rate=48000, pos=0, zoom=1, scroll=0;
+    double rate=48000, zoom=1, scroll=0;
+    std::atomic<double> pos{0};
+    std::atomic<bool> running{false};
+    bool protectRack=false;
     int samples=512, selected=-1, drag=-1;
-    bool running=false, loop=false, openRack=false;
+    bool loop=false, openRack=false;
     std::map<String,std::unique_ptr<TextButton>> buttons;
     TextEditor title, instruction;
     Label info;
@@ -223,10 +226,11 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     void nextScan()
     {
         if(pending.isEmpty()){
+            buttons["scan"]->setButtonText("VST3 suchen");
             if(auto xml=catalog.createXml())xml->writeTo(dataFile("plugins.xml"));
             status(String(catalog.getNumTypes())+" Instrumente · "+String(failures)+" Scanfehler");return;
         }
-        currentScan=pending[0];pending.remove(0);
+        buttons["scan"]->setButtonText("Scan stoppen");currentScan=pending[0];pending.remove(0);
         status("Scan · "+File(currentScan).getFileName()+" · noch "+String(pending.size()));
         dataFile("result.xml").deleteFile();
         child=std::make_unique<ChildProcess>();started=Time::currentTimeMillis();
@@ -250,7 +254,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         }
         const ScopedLock l(lock);
         if(!running)buttons["play"]->setButtonText("Play");
-        if(running && (pos<scroll || x(pos)>getWidth()-26))scroll=jmin(pos,scene.length-scene.length/zoom);
+        if(running && (pos<scroll || x(pos)>getWidth()-26))scroll=jmin(pos.load(),scene.length-scene.length/zoom);
         repaint();
     }
     void eject(int i)
@@ -279,8 +283,9 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         {const ScopedLock l(lock);s.synth=std::move(plugin);s.prepare(rate,samples);}
         refreshSlot(i);status(d.name+" geladen");return true;
     }
-    void saveRack()
+    void saveRack(bool explicitSave=false)
     {
+        if(protectRack && !explicitSave)return;
         XmlElement root("Rack");
         for(int i=0;i<8;i++){
             auto& s=rack[(size_t)i];if(!s.synth)continue;
@@ -289,13 +294,19 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             MemoryBlock state;s.synth->getStateInformation(state);
             e->setAttribute("state",state.toBase64Encoding());
         }
-        if(!root.writeTo(dataFile("rack.xml")))status("Rack konnte nicht gespeichert werden.");
+        auto dest=dataFile("rack.xml");
+        if(protectRack && dest.existsAsFile() && !dest.copyFileTo(dataFile("rack-backup.xml"))){
+            status("Rack-Backup fehlgeschlagen");return;
+        }
+        if(!root.writeTo(dest)){status("Rack konnte nicht gespeichert werden.");return;}
+        protectRack=false;
+        if(explicitSave)status("Rack gesichert");
     }
     void restoreRack()
     {
         auto flag=dataFile("loading.flag");
         if(flag.existsAsFile()){
-            flag.deleteFile();status("Sicherer Start · Rack übersprungen");return;
+            protectRack=true;flag.deleteFile();status("Sicherer Start · Rack übersprungen");return;
         }
         if(auto root=parseXML(dataFile("rack.xml"))){
             flag.replaceWithText("loading");
@@ -304,8 +315,10 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
                 if(i<0||i>7||!e->getFirstChildElement()||!d.loadFromXml(*e->getFirstChildElement()))continue;
                 MemoryBlock state;state.fromBase64Encoding(e->getStringAttribute("state"));
                 if(install(i,d,state)){const ScopedLock l(lock);auto& s=rack[(size_t)i];s.note=jlimit(24,96,e->getIntAttribute("note",48));s.enabled=e->getBoolAttribute("cue");refreshSlot(i);}
+                else protectRack=true;
             }
             flag.deleteFile();
+            if(protectRack)status("Rack unvollständig · bisheriges Rack bleibt geschützt");
         }
     }
     void menu(int i)
@@ -320,6 +333,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             });
     }
     void standardScan(){
+        if(child){pending.clear();child->kill();return;}
         VST3PluginFormat fmt;auto paths=fmt.getDefaultLocationsToSearch();
         auto local=SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
         if(local.isNotEmpty())paths.addIfNotAlreadyThere(File(local).getChildFile("Programs/Common/VST3"));
@@ -372,12 +386,12 @@ public:
         button("loop","Loop",[this]{const ScopedLock l(lock);loop=!loop;accent("loop",loop);if(loop&&running)seek(scene.a);});
         button("mark","+ Marker",[this]{mark(pos);});
         button("delete","Löschen",[this]{if(selected>=0){scene.marks.erase(scene.marks.begin()+selected);select(-1);}});
-        button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(scene.b-.05,pos);});
-        button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(scene.a+.05,pos);});
+        button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(scene.b-.05,pos.load());});
+        button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(scene.a+.05,pos.load());});
         button("+","+",[this]{setZoom(zoom*2);});button("-","−",[this]{setZoom(zoom/2);});
         button("scan","VST3 suchen",[this]{standardScan();});
         button("folder","+ Ordner",[this]{choose(1);});
-        button("store","Rack sichern",[this]{saveRack();});
+        button("store","Rack sichern",[this]{saveRack(true);});
         for(int i=0;i<8;i++){
             auto k=String(i);
             button("slot"+k,"Instrument wählen",[this,i]{menu(i);});
@@ -403,9 +417,8 @@ public:
     {
         stopTimer();if(child)child->kill();
         if(auto xml=deviceManager.createStateXml())xml->writeTo(dataFile("device.xml"));
-        shutdownAudio();transport.setSource(nullptr);readerThread.stopThread(3000);
+        saveRack();shutdownAudio();transport.setSource(nullptr);readerThread.stopThread(3000);
         for(auto& s:rack)s.editor.reset();
-        saveRack();
     }
     void prepareToPlay(int n,double sr) override
     {
@@ -424,7 +437,7 @@ public:
         if(running && reader)transport.getNextAudioBlock(out);
         for(auto& s:rack)s.render(out,rate,pos,running,scene);
         if(running){
-            pos+=out.numSamples/rate;
+            pos=pos.load()+out.numSamples/rate;
             if(loop && pos>=scene.b){pos=scene.a;transport.setPosition(pos);if(reader)transport.start();}
             else if(pos>=scene.length){pos=scene.length;running=false;}
         }
@@ -473,7 +486,7 @@ public:
         };
         text("STROMCARPENTER",26,13,300,gold,23);
         text("ANALOG HORROR SCORING SYSTEM    /    0.2 DEV",27,37,310,mint,12);
-        text(String(pos,3)+" s",280,91,144,gold,21);
+        text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             for(int i=0;i<8;i++)text("0"+String(i+1),31,158+i*49,40,gold);
             text("Testton spielt einzeln. Halteton folgt beim Abspielen dem Musikbereich und der Intensitätskurve.",26,556,getWidth()-60,mint);
@@ -564,6 +577,13 @@ public:
         auto args=getCommandLineParameterArray();
         if(args[0]=="--selftest"){
             Scene s;VST3PluginFormat fmt;
+            KnownPluginList testList;
+            AudioFormatManager fm;fm.registerBasicFormats();
+            auto saved=testList.createXml();
+            if(!saved || fm.getNumKnownFormats()<2 || s.gain(s.a)!=0 || s.gain(s.b)!=0 ||
+                std::abs(s.gain(2+26*.43)-.95f)>.001f){
+                setApplicationReturnValue(2);quit();return;
+            }
             setApplicationReturnValue(s.gain(0)==0&&s.gain(29)==0&&s.gain(10)>0&&fmt.getName().isNotEmpty()?0:1);quit();return;
         }
         if(args[0]=="--scan" && args.size()==2){
