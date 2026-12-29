@@ -30,6 +30,48 @@ struct Scene
         return 0;
     }
 };
+// Native title bars hide JUCE's default corner. Keep this grip outside
+// the transformed view so its mouse deltas stay in window coordinates.
+class Grip final : public ResizableCornerComponent
+{
+public:
+    explicit Grip(ResizableWindow& w):ResizableCornerComponent(&w,w.getConstrainer()) {}
+    void paint(Graphics& g) override
+    {
+        g.setColour(isMouseOverOrDragging()?Colours::white:gold);
+        for(int d:{7,13,19})
+            g.drawLine(float(getWidth()-d),getHeight()-3.f,getWidth()-3.f,float(getHeight()-d),2.f);
+    }
+};
+class ScaledView final : public Component
+{
+    std::unique_ptr<Component> view;
+    std::unique_ptr<Grip> grip;
+    const int baseW,baseH;
+public:
+    ScaledView(Component* child,int w,int h):view(child),baseW(w),baseH(h)
+    {
+        addAndMakeVisible(*view);
+        setSize(w,h);
+    }
+    void parentHierarchyChanged() override
+    {
+        grip.reset();
+        if(auto* w=findParentComponentOfClass<ResizableWindow>()){
+            grip=std::make_unique<Grip>(*w);
+            addAndMakeVisible(*grip);
+            resized();
+        }
+    }
+    void resized() override
+    {
+        if(getWidth()<=0||getHeight()<=0)return;
+        float scale=jmin(float(getWidth())/baseW,float(getHeight())/baseH);
+        view->setBounds(0,0,(int)std::ceil(getWidth()/scale),(int)std::ceil(getHeight()/scale));
+        view->setTransform(AffineTransform::scale(scale));
+        if(grip)grip->setBounds(getWidth()-28,getHeight()-28,28,28);
+    }
+};
 class EditorWindow final : public DocumentWindow
 {
 public:
@@ -38,9 +80,11 @@ public:
         setUsingNativeTitleBar(true);
         setContentOwned(e,true);
         setResizable(e->isResizable(),false);
+        if(e->isResizable() && e->getConstrainer()!=nullptr)setConstrainer(e->getConstrainer());
         centreWithSize(getWidth(),getHeight());
         setVisible(true);
     }
+    ~EditorWindow() override {setConstrainer(nullptr);}
     void closeButtonPressed() override {setVisible(false);}
 };
 struct Instrument
@@ -134,7 +178,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     }
     void choose(int mode)
     {
-        chooser=std::make_unique<FileChooser>(mode==0?"Hörspiel laden":mode==1?"VST3-Ordner":"Szene",File(),
+        chooser=std::make_unique<FileChooser>(mode==0?String(L"Hörspiel laden"):mode==1?"VST3-Ordner":"Szene",File(),
             mode==0?"*.wav;*.mp3;*.aiff;*.flac":mode==1?"*":"*.carpenter");
         chooser->launchAsync((mode==3?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)
             |(mode==1?FileBrowserComponent::canSelectDirectories:FileBrowserComponent::canSelectFiles),
@@ -190,13 +234,13 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         root.setAttribute("file",sound.getFullPathName());root.setAttribute("a",scene.a);root.setAttribute("b",scene.b);
         for(auto q:scene.curve){auto* e=root.createNewChildElement("Point");e->setAttribute("t",q.t);e->setAttribute("v",q.v);}
         for(auto m:scene.marks){auto* e=root.createNewChildElement("Marker");e->setAttribute("t",m.t);e->setAttribute("name",m.label);e->setAttribute("note",m.note);}
-        status(root.writeTo(f)?"Szene gespeichert · "+f.getFileName():"Speichern fehlgeschlagen");
+        status(root.writeTo(f)?String(L"Szene gespeichert · ")+f.getFileName():"Speichern fehlgeschlagen");
         saveRack();
     }
     void loadScene(File f)
     {
         auto root=parseXML(f);
-        if(!root || !root->hasTagName("Scene")){status("Ungültige Szene");return;}
+        if(!root || !root->hasTagName("Scene")){status(String(L"Ungültige Szene"));return;}
         auto path=root->getStringAttribute("file");
         if(path.isNotEmpty()){
             if(!File::isAbsolutePath(path)||!loadSound(File(path)))return;
@@ -228,10 +272,10 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         if(pending.isEmpty()){
             buttons["scan"]->setButtonText("VST3 suchen");
             if(auto xml=catalog.createXml())xml->writeTo(dataFile("plugins.xml"));
-            status(String(catalog.getNumTypes())+" Instrumente · "+String(failures)+" Scanfehler");return;
+            status(String(catalog.getNumTypes())+String(L" Instrumente · ")+String(failures)+" Scanfehler");return;
         }
         buttons["scan"]->setButtonText("Scan stoppen");currentScan=pending[0];pending.remove(0);
-        status("Scan · "+File(currentScan).getFileName()+" · noch "+String(pending.size()));
+        status(String(L"Scan · ")+File(currentScan).getFileName()+String(L" · noch ")+String(pending.size()));
         dataFile("result.xml").deleteFile();
         child=std::make_unique<ChildProcess>();started=Time::currentTimeMillis();
         if(!child->start(StringArray{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),"--scan",currentScan},0)){
@@ -267,7 +311,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     }
     void refreshSlot(int i){
         auto& s=rack[(size_t)i];auto k=String(i);
-        buttons["slot"+k]->setButtonText(s.synth?s.synth->getName():"Instrument wählen");
+        buttons["slot"+k]->setButtonText(s.synth?s.synth->getName():String(L"Instrument wählen"));
         buttons["pitch"+k]->setButtonText(MidiMessage::getMidiNoteName(s.note,true,true,3));
         accent("cue"+k,s.enabled);
     }
@@ -275,7 +319,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     {
         String error;
         auto plugin=plugins.createPluginInstance(d,rate,samples,error);
-        if(!plugin){status("Laden fehlgeschlagen · "+error);return false;}
+        if(!plugin){status(String(L"Laden fehlgeschlagen · ")+error);return false;}
         plugin->disableNonMainBuses();
         if(state.getSize())plugin->setStateInformation(state.getData(),(int)state.getSize());
         eject(i);
@@ -306,7 +350,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     {
         auto flag=dataFile("loading.flag");
         if(flag.existsAsFile()){
-            protectRack=true;flag.deleteFile();status("Sicherer Start · Rack übersprungen");return;
+            protectRack=true;flag.deleteFile();status(String(L"Sicherer Start · Rack übersprungen"));return;
         }
         if(auto root=parseXML(dataFile("rack.xml"))){
             flag.replaceWithText("loading");
@@ -318,14 +362,14 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
                 else protectRack=true;
             }
             flag.deleteFile();
-            if(protectRack)status("Rack unvollständig · bisheriges Rack bleibt geschützt");
+            if(protectRack)status(String(L"Rack unvollständig · bisheriges Rack bleibt geschützt"));
         }
     }
     void menu(int i)
     {
         PopupMenu m;auto list=catalog.getTypes();
         if(list.isEmpty())m.addItem(10000,"VST3 suchen");
-        for(int j=0;j<list.size();j++)m.addItem(j+1,list[j].manufacturerName+" · "+list[j].name);
+        for(int j=0;j<list.size();j++)m.addItem(j+1,list[j].manufacturerName+String(L" · ")+list[j].name);
         m.showMenuAsync(PopupMenu::Options().withTargetComponent(buttons["slot"+String(i)].get()),
             [safe=Component::SafePointer<Studio>(this),i,list](int id){
                 if(!safe||!id)return;
@@ -372,35 +416,37 @@ public:
         instruction.onTextChange=[this]{if(selected>=0)scene.marks[(size_t)selected].note=instruction.getText();};
         select(-1);
         button("load","Audio laden",[this]{choose(0);});
-        button("open","Öffnen",[this]{choose(2);});
+        button("open",String(L"Öffnen"),[this]{choose(2);});
         button("save","Speichern",[this]{choose(3);});
-        button("audio","Audiogerät",[this]{
+        button("audio",String(L"Audiogerät"),[this]{
             DialogWindow::LaunchOptions o;
             auto* view=new AudioDeviceSelectorComponent(deviceManager,0,0,2,2,false,false,true,false);
-            view->setSize(520,410);o.content.setOwned(view);o.dialogTitle="Windows-Audio";
-            o.dialogBackgroundColour=panel;o.useNativeTitleBar=true;o.launchAsync();
+            o.content.setOwned(new ScaledView(view,520,410));o.dialogTitle="Windows-Audio";
+            o.dialogBackgroundColour=panel;o.useNativeTitleBar=true;o.resizable=true;
+            auto* dialog=o.launchAsync();
+            dialog->setResizeLimits(416,328,8192,8192);
         });
         button("rack","Instrumente  /  8",[this]{toggleRack();});
         button("play","Play",[this]{play(!running);});accent("play",true);
         button("stop","Stopp",[this]{play(false);seek(loop?scene.a:0);});
         button("loop","Loop",[this]{const ScopedLock l(lock);loop=!loop;accent("loop",loop);if(loop&&running)seek(scene.a);});
         button("mark","+ Marker",[this]{mark(pos);});
-        button("delete","Löschen",[this]{if(selected>=0){scene.marks.erase(scene.marks.begin()+selected);select(-1);}});
+        button("delete",String(L"Löschen"),[this]{if(selected>=0){scene.marks.erase(scene.marks.begin()+selected);select(-1);}});
         button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(scene.b-.05,pos.load());});
         button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(scene.a+.05,pos.load());});
-        button("+","+",[this]{setZoom(zoom*2);});button("-","−",[this]{setZoom(zoom/2);});
+        button("+","+",[this]{setZoom(zoom*2);});button("-",String(L"−"),[this]{setZoom(zoom/2);});
         button("scan","VST3 suchen",[this]{standardScan();});
         button("folder","+ Ordner",[this]{choose(1);});
         button("store","Rack sichern",[this]{saveRack(true);});
         for(int i=0;i<8;i++){
             auto k=String(i);
-            button("slot"+k,"Instrument wählen",[this,i]{menu(i);});
+            button("slot"+k,String(L"Instrument wählen"),[this,i]{menu(i);});
             button("pitch"+k,"C2",[this,i]{pitch(i);});
-            button("editor"+k,"Plugin öffnen",[this,i]{
+            button("editor"+k,String(L"Plugin öffnen"),[this,i]{
                 auto& s=rack[(size_t)i];
                 if(!s.synth)return;
                 if(!s.editor)if(auto* e=s.synth->createEditorIfNeeded())s.editor=std::make_unique<EditorWindow>(e,s.synth->getName());
-                if(s.editor){s.editor->setVisible(true);s.editor->toFront(true);}else status("Kein Plugin-Fenster verfügbar");
+                if(s.editor){s.editor->setVisible(true);s.editor->toFront(true);}else status(String(L"Kein Plugin-Fenster verfügbar"));
             });
             button("test"+k,"Testton",[this,i]{const ScopedLock l(lock);rack[(size_t)i].request=true;});
             button("cue"+k,"Halteton",[this,i]{const ScopedLock l(lock);auto& s=rack[(size_t)i];if(s.synth)s.enabled=!s.enabled;refreshSlot(i);});
@@ -410,7 +456,7 @@ public:
         setSize(1160,680);
         auto settings=parseXML(dataFile("device.xml"));
         setAudioChannels(0,2,settings.get());
-        status(deviceManager.getCurrentAudioDevice()?"Hörspiel hineinziehen oder Instrumente öffnen":"Bitte Audiogerät wählen");
+        status(deviceManager.getCurrentAudioDevice()?String(L"Hörspiel hineinziehen oder Instrumente öffnen"):String(L"Bitte Audiogerät wählen"));
         restoreRack();startTimerHz(30);
     }
     ~Studio() override
@@ -485,18 +531,18 @@ public:
             g.setColour(col);g.setFont(FontOptions(size));g.drawText(s,px,y,w,26,Justification::centredLeft);
         };
         text("STROMCARPENTER",26,13,300,gold,23);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.2 DEV",27,37,310,mint,12);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.2.1 DEV",27,37,310,mint,12);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             for(int i=0;i<8;i++)text("0"+String(i+1),31,158+i*49,40,gold);
-            text("Testton spielt einzeln. Halteton folgt beim Abspielen dem Musikbereich und der Intensitätskurve.",26,556,getWidth()-60,mint);
+            text(String(L"Testton spielt einzeln. Halteton folgt beim Abspielen dem Musikbereich und der Intensitätskurve."),26,556,getWidth()-60,mint);
             return;
         }
         g.setColour(panel);g.fillRect(26,149,getWidth()-52,340);
-        text("MARKER",40,196,105,gold);text("HÖRSPIEL",40,264,105,mint);
-        text("MUSIK",40,347,105,gold);text("INTENSITÄT",40,413,110,gold);
-        text(String(scene.a,2)+" – "+String(scene.b,2)+" s",40,445,110,Colours::silver,12);
-        text("Leertaste   Play / Pause       M   Marker       L   Loop       Mausrad   Scrollen       Rechtsklick   Kurvenpunkt löschen",26,559,getWidth()-60,Colours::silver,14);
+        text("MARKER",40,196,105,gold);text(String(L"HÖRSPIEL"),40,264,105,mint);
+        text("MUSIK",40,347,105,gold);text(String(L"INTENSITÄT"),40,413,110,gold);
+        text(String(scene.a,2)+String(L" – ")+String(scene.b,2)+" s",40,445,110,Colours::silver,12);
+        text(String(L"Leertaste   Play / Pause       M   Marker       L   Loop       Mausrad   Scrollen       Rechtsklick   Kurvenpunkt löschen"),26,559,getWidth()-60,Colours::silver,14);
         g.reduceClipRegion(left(),149,width()+1,340);
         for(int i=0;i<=10;i++){
             float xx=float(left()+i*width()/10);g.setColour(Colours::white.withAlpha(.08f));g.drawVerticalLine((int)xx,149,489);
@@ -507,7 +553,7 @@ public:
         g.setColour(gold.withAlpha(.14f));g.fillRect(x(scene.a),337.f,x(scene.b)-x(scene.a),146.f);
         g.setColour(gold);for(auto t:{scene.a,scene.b})g.fillRect(x(t)+(t==scene.a?0.f:-10.f),337.f,10.f,46.f);
         int count=0;for(auto& s:rack)if(s.enabled)count++;
-        text(count?String(count)+" Haltetöne":"Halteton im Rack aktivieren",(int)x(scene.a)+16,347,jmax(0,int(x(scene.b)-x(scene.a))-32),gold);
+        text(count?String(count)+String(L" Haltetöne"):"Halteton im Rack aktivieren",(int)x(scene.a)+16,347,jmax(0,int(x(scene.b)-x(scene.a))-32),gold);
         for(int i=0;i<(int)scene.marks.size();i++){
             auto& m=scene.marks[(size_t)i];int xx=(int)x(m.t);
             text(m.label,xx+4,193,142,i==selected?gold:Colours::white);
@@ -564,18 +610,38 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.2 DEV",ink,allButtons){
-            setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(980,650,4096,2400);
-            setContentOwned(new Studio(),true);centreWithSize(getWidth(),getHeight());setVisible(true);
+        Window():DocumentWindow("STROMCARPENTER 0.2.1 DEV",ink,allButtons){
+            setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
+            setContentOwned(new ScaledView(new Studio(),1040,640),false);
+            auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
+            centreWithSize(jmax(780,jmin(1220,area.getWidth()-60)),
+                           jmax(480,jmin(750,area.getHeight()-80)));
+            auto state=dataFile("window.txt").loadFileAsString();
+            if(state.isNotEmpty())restoreWindowStateFromString(state);
+            setVisible(true);
         }
         void closeButtonPressed() override{JUCEApplication::getInstance()->systemRequestedQuit();}
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.2.0";}
+    const String getApplicationVersion() override{return "0.2.1";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
         if(args[0]=="--selftest"){
+            if(String(L"Plugin öffnen HÖRSPIEL ÄäÖöÜüß – ·")!=String::fromUTF8("Plugin öffnen HÖRSPIEL ÄäÖöÜüß – ·")){
+                setApplicationReturnValue(3);quit();return;
+            }
+            auto* probe=new Component();
+            ScaledView scaled(probe,1040,640);
+            for(auto size:{780,1040,1331,1560,2080,3120}){
+                scaled.setSize(size,roundToInt(size*640.0/1040.0));
+                auto pt=probe->localPointToGlobal(Point<float>(520,320));
+                auto back=probe->getLocalPoint(nullptr,pt);
+                if(std::abs(probe->getTransform().mat00-size/1040.f)>.002f ||
+                   std::abs(back.x-520)>.01f || std::abs(back.y-320)>.01f){
+                    setApplicationReturnValue(4);quit();return;
+                }
+            }
             Scene s;VST3PluginFormat fmt;
             KnownPluginList testList;
             AudioFormatManager fm;fm.registerBasicFormats();
@@ -593,6 +659,9 @@ public:
         }
         window=std::make_unique<Window>();
     }
-    void shutdown() override{window.reset();}
+    void shutdown() override{
+        if(window)dataFile("window.txt").replaceWithText(window->getWindowStateAsString());
+        window.reset();
+    }
 };
 START_JUCE_APPLICATION(App)

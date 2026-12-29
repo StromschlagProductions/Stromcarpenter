@@ -1,5 +1,5 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.2 DEV · Windows x64
+Analog Horror Scoring System · 0.2.1 DEV · Windows x64
 
 Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum Testen von Instrumenten, Timing und Lautstärkeverläufen. Sie erzeugt noch keine Kompositionen.
 
@@ -12,6 +12,10 @@ Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum 
 5. Für die Wiedergabe **Halteton** einschalten. **Rack sichern** drücken und die Instrumentenansicht mit **Instrumente / 8** wieder zuklappen. Das Rack lässt sich auch ohne Hörspiel auf einer 30-Sekunden-Zeitleiste ausprobieren.
 6. Eine kurze WAV-, AIFF-, FLAC- oder MP3-Datei hineinziehen. In die Wellenform klicken und **Start setzen** sowie **Ende setzen** verwenden oder an den goldenen Rändern ziehen. Mit **Play** abspielen. Die gewählten Instrumente halten jeweils eine Note. Die Kurve steuert deren gemeinsame Lautstärke. Ein perkussives Preset kann schon vor dem Ende verstummen.
 7. App schließen und neu starten. Klang, Tonhöhe und Halteton prüfen. Die Wiederherstellung hängt vom gespeicherten Plugin-Zustand und den verfügbaren Lizenzen und Samples ab.
+
+## Fenstergröße und Schrift
+
+An der goldenen Ecke unten rechts ziehen. Hauptfenster und Audioeinstellungen skalieren ihre Inhalte stufenlos. Die Hauptfenstergröße bleibt in window.txt erhalten. Die Zoomtasten ändern weiterhin nur den Zeitausschnitt. Externe VST3-Editoren bestimmen ihre eigenen Größen und Zoomfunktionen.
 
 ## Bedienung
 
@@ -34,4 +38,4 @@ Visual Studio 2022 mit C++-Desktoptools, Git und CMake ab 3.22. CMake lädt JUCE
     cmake -S . -B build -A x64
     cmake --build build --config Release --parallel 3
 
-Die CI startet die EXE mit --selftest und prüft Kurvenwerte, Formatregistrierung und den VST3-Formatnamen. Sie lädt keine kommerziellen Instrumente. Praktische Tests mit Audiogerät und installierten Plugins sind separat erforderlich.
+Die CI startet die EXE mit --selftest und prüft Unicode, Skalierung, Mauskoordinaten, Kurvenwerte, Formatregistrierung und den VST3-Formatnamen. Sie lädt keine kommerziellen Instrumente. Praktische Tests mit Audiogerät und installierten Plugins sind separat erforderlich.
