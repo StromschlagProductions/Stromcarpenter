@@ -307,7 +307,7 @@ struct Worker final:Thread {
                     return answer["result"];
                 }
             };
-            auto hello=call("initialize",JSON::parse(R"({"clientInfo":{"name":"stromcarpenter","title":"STROMCARPENTER","version":"0.4.0"},"capabilities":{"experimentalApi":true}})"));
+            auto hello=call("initialize",JSON::parse(R"({"clientInfo":{"name":"stromcarpenter","title":"STROMCARPENTER","version":"0.4.1"},"capabilities":{"experimentalApi":true}})"));
             version=field(hello,"userAgent").upToFirstOccurrenceOf(" ",false,false).substring(0,55);
             pipe.send(obj({{"method","initialized"}}));
             stage(String(L"Anmeldung prüfen"));

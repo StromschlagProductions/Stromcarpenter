@@ -1,7 +1,14 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.4.0 DEV · Windows x64
+Analog Horror Scoring System · 0.4.1 DEV · Windows x64
 
 Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die experimentelle Kompositionsfunktion lässt Astra über die lokale Codex-CLI einen eigenen MIDI-Übergang schreiben. Die Klangerzeugung übernehmen die geladenen Instrumente.
+
+## Presets vorhören
+
+- **Instrumente** öffnen und **Plugin öffnen** anklicken. Die Wiedergabe pausiert. Das Plugin lässt sich auf seiner eigenen Klaviatur spielen. Testton und Halteton sind dafür nicht erforderlich.
+- Eine Slotnummer anklicken und auf der Klaviatur unter den acht Slots spielen. Die goldene Nummer ist das Ziel für die Rack-Klaviatur und externe MIDI-Eingänge. Beim Aktivieren eines Plugin-Fensters wechselt das Ziel mit.
+- Für ein externes Keyboard unter **Audio / MIDI** den gewünschten MIDI-Eingang anhaken. Alle aktivierten Eingänge spielen denselben Slot auf Kanal 1. Anschlagstärke, Sustain, Pitchbend und Modulationsrad werden weitergegeben. Der Eingang wird über die Geräteeinstellungen gespeichert. Bei fehlendem Eingang prüfen, ob eine andere Anwendung ihn belegt.
+- Vorhören funktioniert bei gestopptem Transport im Rack oder mit offenem Plugin-Fenster. Lautstärke, Solo und Mute der Musikspur gelten auch hier. Bei hängenden Noten im Rack **Panik** drücken. Während Wiedergabe und Komposition ist die externe MIDI-Zuspielung aus. Live gespielte Noten werden nicht als Komposition gespeichert.
 
 ## Erster Übergang mit Astra
 
@@ -41,7 +48,7 @@ Der Windows-Selbsttest spielt das Protokoll mit einem lokalen Testprozess ohne N
 ## Erste Hörprobe
 
 1. Im [Windows-Build](https://github.com/StromschlagProductions/Stromcarpenter/actions/workflows/windows.yml) den letzten erfolgreichen Lauf öffnen und unter **Artifacts** das ZIP herunterladen. Bei GitHub anmelden, entpacken und STROMCARPENTER.exe starten. Der Entwicklungsbuild ist unsigniert.
-2. Unter **Audiogerät** den Windows-Ausgang prüfen. Bei belegtem Gerät Studio One für diesen ersten Versuch schließen. ASIO ist im Build deaktiviert.
+2. Unter **Audio / MIDI** den Windows-Ausgang prüfen. Bei belegtem Gerät Studio One für diesen ersten Versuch schließen. ASIO ist im Build deaktiviert.
 3. **Instrumente / 8** öffnen und **VST3 suchen** wählen. Die Suche prüft die systemweiten und benutzerspezifischen Standardordner. **+ Ordner** durchsucht einen zusätzlichen Ordner. Nur vertrauenswürdige Ordner auswählen. Der Scanner lädt Plugins in einem separaten Prozess und überspringt Kandidaten nach 60 Sekunden. Falls eine Lizenzabfrage erscheint, diese am PC beachten.
 4. In Slot 01 über **Instrument wählen** einen bereits installierten 64-Bit-VST3-Synthesizer auswählen. Unter **Plugin öffnen** ein einfaches, lang ausklingendes Preset einstellen. Die Abhörlautstärke zunächst niedrig halten. **Testton** sendet für ca. 1,6 Sekunden eine Note. Über die Notenbezeichnung kann man die Tonhöhe wechseln.
 5. Für die Wiedergabe **Halteton** einschalten. **Rack sichern** drücken und die Instrumentenansicht mit **Instrumente / 8** wieder zuklappen. Das Rack lässt sich auch ohne Hörspiel auf einer 30-Sekunden-Zeitleiste ausprobieren.

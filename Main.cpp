@@ -3,6 +3,7 @@ using namespace juce;
 #include <BinaryData.h>
 #include "Transition.h"
 #include "Score.h"
+#include "Monitor.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -106,15 +107,23 @@ struct Instrument
         synth->setRateAndBufferSizeDetails(sr,n);
         synth->prepareToPlay(sr,n);
         audio.setSize(jmax(2,synth->getTotalNumInputChannels(),synth->getTotalNumOutputChannels()),n);
-        midi.ensureSize(4096);
+        midi.ensureSize(16384);live.ensureSize(16384);panic=false;
         player={};held=request=false; remaining=0;
     }
+    bool monitor=false,panic=false;
+    MidiBuffer live;
     void render(const AudioSourceChannelInfo& out,double sr,double t,bool play,const Scene& scene,int slot)
     {
         int n=out.numSamples;
         if(!synth || n>audio.getNumSamples())return;
         AudioBuffer<float> block(audio.getArrayOfWritePointers(),audio.getNumChannels(),n);
         block.clear(); midi.clear();
+        midi.addEvents(live,0,-1,0);
+        if(panic){
+            midi.addEvent(MidiMessage::allNotesOff(1),0);
+            midi.addEvent(MidiMessage::allSoundOff(1),0);
+            remaining=0;request=held=panic=false;player={};
+        }
         bool scored=!scene.cue.notes.empty();
         bool audition=request || remaining>0;
         if(held && (request||(scored&&!audition))){midi.addEvent(MidiMessage::noteOff(1,note),0);held=false;}
@@ -130,11 +139,15 @@ struct Instrument
             if(remaining>0)--remaining;
         }
         synth->processBlock(block,midi);
+        mixOutput(out,sr,t,play,scene,audition||(!play && monitor),scored,synth->getMainBusNumOutputChannels());
+    }
+    void mixOutput(const AudioSourceChannelInfo& out,double sr,double t,bool play,const Scene& scene,bool audible,bool scored,int channels){
+        int n=out.numSamples;
         for(int ch=0;ch<out.buffer->getNumChannels();++ch){
             auto* dst=out.buffer->getWritePointer(ch,out.startSample);
-            auto* src=block.getReadPointer(jmin(ch,jmax(0,synth->getMainBusNumOutputChannels()-1)));
+            auto* src=audio.getReadPointer(jmin(ch,jmax(0,channels-1)));
             for(int i=0;i<n;i++)
-                dst[i]+=src[i]*.32f*(audition?1.f:(play && (scored||enabled)?scene.gain(t+i/sr):0.f));
+                dst[i]+=src[i]*.32f*(audible?1.f:(play && (scored||enabled)?scene.gain(t+i/sr):0.f));
         }
     }
 };
@@ -236,6 +249,42 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             if(m.mute)buttons["mute"+k]->setColour(TextButton::buttonColourId,Colour(0xffff7569));
         }
     }
+    PreviewInput previewInput;
+    MidiKeyboardComponent piano{previewInput.keys,MidiKeyboardComponent::horizontalKeyboard};
+    int targetSlot=-1,focusedSlot=-1;
+    void selectPreview(int i){
+        const ScopedLock l(lock);
+        if(i==targetSlot)return;
+        previewInput.disconnect();
+        targetSlot=i;
+        for(int k=0;k<8;k++)accent("listen"+String(k),targetSlot==k);
+    }
+    void updatePreview(){
+        int focus=-1;
+        for(int i=0;i<8;i++){
+            auto& e=rack[(size_t)i].editor;
+            if(e && e->isVisible() && e->isActiveWindow())focus=i;
+        }
+        if(focus>=0 && focus!=focusedSlot && !job)selectPreview(focus);
+        focusedSlot=focus;
+        for(int i=0;i<8;i++){
+            auto& s=rack[(size_t)i];
+            s.monitor=!job && ((openRack && targetSlot==i) || (s.editor && s.editor->isVisible()));
+        }
+    }
+    void silence(){
+        const ScopedLock l(lock);
+        play(false);previewInput.disconnect();
+        for(auto& s:rack)if(s.synth)s.panic=true;
+    }
+    void routePreview(int n){
+        int slot=targetSlot;
+        if(slot>=0 && (running || job || !rack[(size_t)slot].monitor))slot=-1;
+        for(auto& s:rack)s.live.clear();
+        int release=previewInput.collect(slot,n);
+        if(release>=0)previewInput.release(rack[(size_t)release].live);
+        if(slot>=0)previewInput.append(rack[(size_t)slot].live);
+    }
     std::unique_ptr<probe::Worker> job;
     bool capturing=false,cancelled=false;
     int written=0,target=0;
@@ -254,7 +303,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         if(!work->exe.existsAsFile()){status(String(L"Bitte unter Astra-Test zuerst die Codex-CLI wählen."));return;}
         work->ms=roundToInt((scene.b-scene.a)*1000);
         if(work->ms<1000 || work->ms>120000){status("Musikbereich auf 1 bis 120 Sekunden einstellen.");return;}
-        if(!deviceManager.getCurrentAudioDevice() || rate<8000){status(String(L"Bitte Audiogerät prüfen."));return;}
+        if(!deviceManager.getCurrentAudioDevice() || rate<8000){status(String(L"Bitte Audio / MIDI prüfen."));return;}
         play(false);
         work->source=sound;work->leftCut=cut;work->rightCut=resume;work->captureRate=rate;
         target=roundToInt(rate*2);written=0;
@@ -629,6 +678,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             }
         }
         const ScopedLock l(lock);
+        updatePreview();
         meterTick();
         if(!running)buttons["play"]->setButtonText("Play");
         if(running && (pos<scroll || x(pos)>getWidth()-26))scroll=jmin(pos.load(),scene.length-scene.length/zoom);
@@ -639,6 +689,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         auto& s=rack[(size_t)i];s.editor.reset();
         std::unique_ptr<AudioPluginInstance> old;
         {const ScopedLock l(lock);old=std::move(s.synth);s.enabled=false;}
+        if(targetSlot==i)selectPreview(-1);
         if(old)old->releaseResources();
         refreshSlot(i);
     }
@@ -658,7 +709,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         eject(i);
         auto& s=rack[(size_t)i];
         {const ScopedLock l(lock);s.synth=std::move(plugin);s.prepare(rate,samples);}
-        refreshSlot(i);status(d.name+" geladen");return true;
+        selectPreview(i);refreshSlot(i);status(d.name+" geladen");return true;
     }
     void saveRack(bool explicitSave=false)
     {
@@ -718,7 +769,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     }
     void toggleRack()
     {
-        openRack=!openRack;accent("rack",openRack);resized();repaint();
+        const ScopedLock l(lock);openRack=!openRack;updatePreview();accent("rack",openRack);resized();repaint();
     }
     void pitch(int i)
     {
@@ -761,10 +812,10 @@ public:
         button("load","Audio laden",[this]{choose(0);});
         button("open",String(L"Öffnen"),[this]{choose(2);});
         button("save","Speichern",[this]{choose(3);});
-        button("audio",String(L"Audiogerät"),[this]{
+        button("audio","Audio / MIDI",[this]{
             DialogWindow::LaunchOptions o;
-            auto* view=new AudioDeviceSelectorComponent(deviceManager,0,0,2,2,false,false,true,false);
-            o.content.setOwned(new ScaledView(view,520,410));o.dialogTitle="Windows-Audio";
+            auto* view=new AudioDeviceSelectorComponent(deviceManager,0,0,2,2,true,false,true,false);
+            o.content.setOwned(new ScaledView(view,550,570));o.dialogTitle="Windows Audio / MIDI";
             o.dialogBackgroundColour=panel;o.useNativeTitleBar=true;o.resizable=true;
             auto* dialog=o.launchAsync();
             dialog->setResizeLimits(416,328,8192,8192);
@@ -778,20 +829,30 @@ public:
         button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(gap?cut:scene.b-.05,pos.load());});
         button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(gap?cut+gap:scene.a+.05,pos.load());});
         button("+","+",[this]{setZoom(zoom*2);});button("-",String(L"−"),[this]{setZoom(zoom/2);});
+        addChildComponent(piano);
+        piano.setAvailableRange(24,96);piano.setKeyWidth(23.f);piano.setOctaveForMiddleC(3);
+        piano.setColour(MidiKeyboardComponent::keyDownOverlayColourId,gold.withAlpha(.85f));
+        button("panic","Panik",[this]{silence();});
         button("scan","VST3 suchen",[this]{standardScan();});
         button("folder","+ Ordner",[this]{choose(1);});
         button("store","Rack sichern",[this]{saveRack(true);});
         for(int i=0;i<8;i++){
             auto k=String(i);
+            button("listen"+k,"0"+String(i+1),[this,i]{
+                if(!rack[(size_t)i].synth){menu(i);return;}
+                play(false);selectPreview(i);
+                status(String(L"Vorhören  ·  ")+rack[(size_t)i].synth->getName());
+            });
             button("slot"+k,String(L"Instrument wählen"),[this,i]{menu(i);});
             button("pitch"+k,"C2",[this,i]{pitch(i);});
             button("editor"+k,String(L"Plugin öffnen"),[this,i]{
                 auto& s=rack[(size_t)i];
                 if(!s.synth)return;
+                play(false);selectPreview(i);
                 if(!s.editor)if(auto* e=s.synth->createEditorIfNeeded())s.editor=std::make_unique<EditorWindow>(e,s.synth->getName());
                 if(s.editor){s.editor->setVisible(true);s.editor->toFront(true);}else status(String(L"Kein Plugin-Fenster verfügbar"));
             });
-            button("test"+k,"Testton",[this,i]{const ScopedLock l(lock);rack[(size_t)i].request=true;});
+            button("test"+k,"Testton",[this,i]{if(!rack[(size_t)i].synth)return;selectPreview(i);const ScopedLock l(lock);rack[(size_t)i].request=true;});
             button("cue"+k,"Halteton",[this,i]{const ScopedLock l(lock);auto& s=rack[(size_t)i];if(s.synth)s.enabled=!s.enabled;refreshSlot(i);});
             button("remove"+k,"Entfernen",[this,i]{eject(i);});
             refreshSlot(i);
@@ -799,12 +860,15 @@ public:
         setupMix();
         setSize(1160,680);
         auto settings=parseXML(dataFile("device.xml"));
+        previewInput.prepare(rate);
         setAudioChannels(0,2,settings.get());
-        status(deviceManager.getCurrentAudioDevice()?String(L"Hörspiel hineinziehen oder Instrumente öffnen"):String(L"Bitte Audiogerät wählen"));
+        deviceManager.addMidiInputDeviceCallback({},&previewInput);
+        status(deviceManager.getCurrentAudioDevice()?String(L"Hörspiel hineinziehen oder Instrumente öffnen"):String(L"Bitte Audio / MIDI wählen"));
         restoreRack();startTimerHz(30);
     }
     ~Studio() override
     {
+        deviceManager.removeMidiInputDeviceCallback({},&previewInput);
         stopTimer();if(job)job->signalThreadShouldExit();if(child)child->kill();
         if(auto xml=deviceManager.createStateXml())xml->writeTo(dataFile("device.xml"));
         saveRack();shutdownAudio();transport.setSource(nullptr);readerThread.stopThread(3000);
@@ -812,7 +876,7 @@ public:
     }
     void prepareToPlay(int n,double sr) override
     {
-        const ScopedLock l(lock);rate=sr;samples=n;transport.prepareToPlay(n,sr);
+        const ScopedLock l(lock);rate=sr;samples=n;previewInput.prepare(sr);transport.prepareToPlay(n,sr);
         musicBus.setSize(2,jmax(8192,n));
         for(auto& t:tracks)t.prepare(sr,tracks[0].solo||tracks[1].solo);
         for(auto& s:rack)s.prepare(sr,n);
@@ -833,6 +897,7 @@ public:
         if(n<=musicBus.getNumSamples()){
             musicBus.clear(0,n);
             AudioSourceChannelInfo music(&musicBus,0,n);
+            routePreview(n);
             for(int i=0;i<8;i++)rack[(size_t)i].render(music,rate,pos,running,scene,i);
             if(capturing){
                 int take=jmin(n,target-written);
@@ -882,10 +947,12 @@ public:
         mixLayout();
         for(auto* ed:{&amount,&tempo,&moodA,&moodB})ed->setVisible(!openRack);
         title.setVisible(!openRack);instruction.setVisible(!openRack);
+        piano.setVisible(openRack);piano.setBounds(26,472,w-52,57);
         if(openRack){
+            place("panic",465,88,87);
             place("scan",w-383,88,118);place("folder",w-257,88,99);place("store",w-150,88,124);
             for(int i=0;i<8;i++){
-                auto k=String(i);int y=154+i*49;
+                auto k=String(i);int y=135+i*42;place("listen"+k,26,y,42);
                 place("slot"+k,75,y,w-624);place("editor"+k,w-539,y,135);place("pitch"+k,w-396,y,58);
                 place("test"+k,w-330,y,85);place("cue"+k,w-237,y,101);place("remove"+k,w-128,y,102);
             }
@@ -907,11 +974,11 @@ public:
         };
         g.setColour(Colours::white);g.drawImageWithin(logo,20,9,55,55,RectanglePlacement::centred,true);
         g.setFont(brand);g.drawText("STROMCARPENTER",84,11,260,30,Justification::centredLeft);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.4.0 DEV",85,37,259,mint,11);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.4.1 DEV",85,37,259,mint,11);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             mixPaint(g);
-            for(int i=0;i<8;i++)text("0"+String(i+1),31,158+i*49,40,gold);
+            text(targetSlot<0?"Slot anklicken":"MIDI   0"+String(targetSlot+1),728,564,265,gold);
             text("S   Solo       M   Mute",728,537,264,Colours::silver);
             return;
         }
@@ -1040,7 +1107,7 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.4.0 DEV",ink,allButtons){
+        Window():DocumentWindow("STROMCARPENTER 0.4.1 DEV",ink,allButtons){
             setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
             setContentOwned(new ScaledView(new Studio(),1040,640),false);
             auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
@@ -1054,13 +1121,33 @@ class App final:public JUCEApplication
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.4.0";}
+    const String getApplicationVersion() override{return "0.4.1";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
 #if JUCE_WINDOWS
         if(args[0]=="--probe-mock"){setApplicationReturnValue(probe::mockServer());quit();return;}
 #endif
         if(args[0]=="--selftest"){
+            {
+                PreviewInput preview;preview.prepare(48000);
+                MidiBuffer live;
+                auto note=MidiMessage::noteOn(4,57,(uint8)100);
+                note.setTimeStamp(Time::getMillisecondCounterHiRes()*.001);
+                preview.handleIncomingMidiMessage(nullptr,note);
+                preview.keys.noteOn(1,64,.6f);
+                preview.collect(2,512);preview.append(live);
+                if(live.getNumEvents()!=2 || !preview.held[57] || !preview.held[64] || preview.collect(3,512)!=2){
+                    setApplicationReturnValue(13);quit();return;
+                }
+                live.clear();preview.release(live);
+                if(preview.held[57] || live.getNumEvents()!=5){setApplicationReturnValue(14);quit();return;}
+                Instrument fake;Scene scene;AudioBuffer<float> bus(2,64);bus.clear();
+                fake.audio.setSize(1,64);fake.audio.clear();fake.audio.setSample(0,15,.5f);
+                fake.mixOutput({&bus,0,64},48000,0,false,scene,false,false,1);
+                if(bus.getSample(0,15)!=0){setApplicationReturnValue(15);quit();return;}
+                fake.mixOutput({&bus,0,64},48000,0,false,scene,true,false,1);
+                if(std::abs(bus.getSample(1,15)-.16f)>.0001f){setApplicationReturnValue(16);quit();return;}
+            }
             if(!TransitionSource::check() || !ImageCache::getFromMemory(BinaryData::stromschlaglogo_png,BinaryData::stromschlaglogo_pngSize).isValid() || Typeface::createSystemTypefaceFor(BinaryData::selawkb_ttf,BinaryData::selawkb_ttfSize)==nullptr){setApplicationReturnValue(7);quit();return;}
 #if JUCE_WINDOWS
             probe::Worker test;
