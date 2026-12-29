@@ -1,0 +1,24 @@
+name: Windows DEV
+on:
+  push:
+    paths: ['**.cpp', '**.h', 'CMakeLists.txt', 'Source/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --parallel 3
+      - name: Smoke test
+        run: |
+          $p = Start-Process build/Carpenter_artefacts/Release/STROMCARPENTER.exe -ArgumentList '--selftest' -PassThru -Wait
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STROMCARPENTER-0.2-DEV-Windows-x64
+          path: build/Carpenter_artefacts/Release/STROMCARPENTER.exe
+          if-no-files-found: error
