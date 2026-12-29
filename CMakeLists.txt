@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(StromCarpenter VERSION 0.2.4 LANGUAGES CXX)
+project(StromCarpenter VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
@@ -13,3 +13,16 @@ target_link_libraries(Carpenter PRIVATE juce::juce_audio_utils juce::juce_recomm
 if(MSVC)
     target_compile_options(Carpenter PRIVATE /utf-8 /bigobj /MP3)
 endif()
+
+set(brand "https://raw.githubusercontent.com/StromschlagProductions/Stromclip-vst/99b1e860cd2699004adaa4055bcb3b74435f56fb/Assets")
+function(asset path hash)
+    get_filename_component(name "${path}" NAME)
+    file(DOWNLOAD "${brand}/${path}" "${CMAKE_CURRENT_BINARY_DIR}/${name}" EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
+endfunction()
+asset(stromschlag-logo.png 612dd08abdb094faf7b3d4118f51420f148d6028f78a69a5dbd5bc5c512bc016)
+asset(fonts/selawkb.ttf f0db5e174a90e0956ad7d2844bdca1d5e6da92ec65b2c04e57ba9b180668c904)
+asset(fonts/OFL.txt 77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c)
+juce_add_binary_data(Brand SOURCES "${CMAKE_CURRENT_BINARY_DIR}/stromschlag-logo.png" "${CMAKE_CURRENT_BINARY_DIR}/selawkb.ttf")
+target_link_libraries(Carpenter PRIVATE Brand)
+add_custom_command(TARGET Carpenter POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_BINARY_DIR}/OFL.txt" "$<TARGET_FILE_DIR:Carpenter>/OFL.txt")

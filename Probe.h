@@ -268,7 +268,7 @@ struct Worker final:Thread {
                     return answer["result"];
                 }
             };
-            auto hello=call("initialize",JSON::parse(R"({"clientInfo":{"name":"stromcarpenter","title":"STROMCARPENTER","version":"0.2.4"},"capabilities":{"experimentalApi":true}})"));
+            auto hello=call("initialize",JSON::parse(R"({"clientInfo":{"name":"stromcarpenter","title":"STROMCARPENTER","version":"0.3.0"},"capabilities":{"experimentalApi":true}})"));
             version=field(hello,"userAgent").upToFirstOccurrenceOf(" ",false,false).substring(0,55);
             pipe.send(obj({{"method","initialized"}}));
             stage(String(L"Anmeldung prüfen"));
@@ -343,7 +343,7 @@ class Panel final:public Component,private Timer {
     Worker task;
     Label headline,hint,path;
     TextEditor report;
-    TextButton select{String(L"CLI wählen")},test{"1   Signaltest"},listen{String(L"2   Szene hören")},cancel{"Abbrechen"};
+    TextButton select{String(L"CLI wählen")},test{"1   Signaltest"},listen{String(L"2   Szene hören")},closePanel{String(L"Schließen")},cancel{"Abbrechen"};
     std::unique_ptr<FileChooser> picker;
     void ready(bool idle){
         select.setEnabled(idle);test.setEnabled(idle&&task.exe.existsAsFile());
@@ -370,7 +370,7 @@ public:
             MessageManager::callAsync([safe,step]{if(safe&&safe->task.isThreadRunning())safe->report.setText(step);});
         };
         for(auto* l:{&headline,&hint,&path})addAndMakeVisible(*l);
-        for(auto* t:{&select,&test,&listen,&cancel})addAndMakeVisible(*t);
+        for(auto* t:{&select,&test,&listen,&cancel,&closePanel})addAndMakeVisible(*t);
         headline.setFont(Font(FontOptions(21.f)));headline.setColour(Label::textColourId,gold);
         headline.setText(String(L"Astra 6.3   /   Audio prüfen"),dontSendNotification);
         path.setColour(Label::textColourId,mint);
@@ -387,12 +387,14 @@ public:
             });
         };
         test.onClick=[this]{begin(true);};listen.onClick=[this]{begin(false);};
+        closePanel.onClick=[this]{if(auto* w=findParentComponentOfClass<DialogWindow>())w->exitModalState(0);};
         cancel.onClick=[this]{task.signalThreadShouldExit();};
         ready(true);
     }
     ~Panel() override{stopTimer();task.signalThreadShouldExit();task.waitForThreadToExit(-1);}
     void resized() override{
         int w=getWidth()-40;
+        closePanel.setBounds(w-97,12,117,34);
         headline.setBounds(20,12,w,34);path.setBounds(20,55,w-125,35);select.setBounds(w-97,55,117,35);
         hint.setBounds(20,96,w,77);
         test.setBounds(20,183,161,38);listen.setBounds(191,183,180,38);cancel.setBounds(w-102,183,122,38);

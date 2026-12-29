@@ -1,5 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 using namespace juce;
+#include <BinaryData.h>
+#include "Transition.h"
 #include <array>
 #include <map>
 #include <cmath>
@@ -191,7 +193,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     AudioThumbnailCache cache{4};
     AudioThumbnail wave{256,formats,cache};
     TimeSliceThread readerThread{"Scene"};
-    std::unique_ptr<AudioFormatReaderSource> reader;
+    std::unique_ptr<TransitionSource> reader;
     AudioTransportSource transport;
     AudioPluginFormatManager plugins;
     KnownPluginList catalog;
@@ -345,6 +347,81 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         select((int)scene.marks.size()-1);
         title.grabKeyboardFocus();title.selectAll();
     }
+    double sourceRate=48000, cut=0, resume=0, gap=0, preview=0;
+    bool bars=false;
+    TextEditor amount,tempo,moodA,moodB;
+    Image logo=ImageCache::getFromMemory(BinaryData::stromschlaglogo_png,BinaryData::stromschlaglogo_pngSize);
+    Font brand{FontOptions(Typeface::createSystemTypefaceFor(BinaryData::selawkb_ttf,BinaryData::selawkb_ttfSize)).withHeight(24.f)};
+    double shift() const{return cut+gap-resume;}
+    double original(double t) const{return t<=cut?t:(t>=cut+gap?t-shift():cut);}
+    double duration() const{
+        auto value=[](const TextEditor& ed){
+            auto s=ed.getText().replaceCharacter(',','.');
+            return s.indexOfChar('.')==s.lastIndexOfChar('.')?s.getDoubleValue():0.;
+        };
+        auto n=value(amount),bpm=value(tempo);
+        if(!bars)return n;
+        return bpm>=20 && bpm<=400 && n==std::floor(n)?n*240./bpm:0.;
+    }
+    void controls(){
+        tempo.setEnabled(bars);
+        buttons["unit"]->setButtonText(bars?"Takte 4/4":"Sekunden");
+        buttons["cut"]->setButtonText(gap>0?"Schnitt weg":"Schnitt");
+        buttons["apply"]->setEnabled(gap>0);
+        buttons["hear"]->setEnabled(gap>0);
+        accent("cut",gap==0);
+    }
+    void defaults(){
+        cut=resume=gap=0;bars=false;amount.setText("10",false);tempo.setText("92",false);
+        moodA.clear();moodB.clear();controls();
+    }
+    void edit(double a,double b,double seconds){
+        if(!reader){status(String(L"Zuerst das Hörspiel laden."));return;}
+        const double total=reader->input->getTotalLength()/sourceRate;
+        if(!(seconds==0 || (seconds>=.05 && seconds<=3600))){
+            status(String(L"0,05 bis 3600 Sekunden oder ganze Takte bei 20 bis 400 BPM eingeben."));return;
+        }
+        if(!(a>=0 && b>=a && b<=total && (seconds==0 || (a>0 && b<total)))){
+            status(String(L"Bitte zwischen den Szenen in die Wellenform klicken."));return;
+        }
+        const ScopedLock l(lock);
+        play(false);
+        double before=gap?cut-scene.a:4.,after=gap?scene.b-cut-gap:8.;
+        double oldA=original(scene.a),oldB=original(scene.b);
+        for(auto& m:scene.marks)m.t=original(m.t);
+        transport.setSource(nullptr);
+        reader->leftEnd=std::llround(a*sourceRate);
+        reader->rightStart=std::llround(b*sourceRate);
+        reader->pause=std::llround(seconds*sourceRate);
+        cut=reader->leftEnd/sourceRate;resume=reader->rightStart/sourceRate;gap=reader->pause/sourceRate;
+        scene.length=reader->getTotalLength()/sourceRate;
+        for(auto& m:scene.marks)if(m.t>cut)m.t=jmax(m.t,resume)+shift();
+        scene.a=gap?jmax(0.,cut-before):oldA;
+        scene.b=gap?jmin(scene.length,cut+gap+after):oldB;
+        if(scene.b-scene.a<.04999){scene.a=0;scene.b=scene.length;}
+        transport.setSource(reader.get(),65536,&readerThread,sourceRate);
+        seek(gap?cut:scene.a);setZoom(zoom);controls();
+        status(gap?String(L"CUT B nach rechts ziehen, um vorhandene Stille zu ersetzen. Goldene Griffe für Musik."):String(L"Original wiederhergestellt."));
+    }
+    void applyDuration(){
+        if(duration()<.05){status(String(L"Dauer prüfen. Für Takte ganze Zahlen und 20 bis 400 BPM verwenden."));return;}
+        if(gap)edit(cut,resume,duration());
+        else edit(pos,pos,duration());
+    }
+    void transitionControls(){
+        for(auto* ed:{&amount,&tempo,&moodA,&moodB})addAndMakeVisible(*ed);
+        for(auto* ed:{&amount,&tempo}){
+            ed->setInputRestrictions(8,"0123456789.,");
+            ed->onReturnKey=[this]{applyDuration();grabKeyboardFocus();};
+        }
+        moodA.setTextToShowWhenEmpty("Stimmung A",Colours::silver);
+        moodB.setTextToShowWhenEmpty("Stimmung B",Colours::silver);
+        button("cut","Schnitt",[this]{if(gap)edit(0,0,0);else applyDuration();});
+        button("unit","Sekunden",[this]{bars=!bars;controls();});
+        button("apply",String(L"Übernehmen"),[this]{applyDuration();});
+        button("hear",String(L"Anhören"),[this]{seek(scene.a);play(true);});
+        defaults();
+    }
     void seek(double t){
         const ScopedLock l(lock);pos=jlimit(0.,scene.length,t);transport.setPosition(pos);
     }
@@ -362,7 +439,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         play(false);
         auto sr=r->sampleRate;auto duration=r->lengthInSamples/sr;
         transport.setSource(nullptr);
-        reader=std::make_unique<AudioFormatReaderSource>(r.release(),true);
+        sourceRate=sr;defaults();reader=std::make_unique<TransitionSource>(new AudioFormatReaderSource(r.release(),true));
         transport.setSource(reader.get(),65536,&readerThread,sr);
         sound=f;wave.setSource(new FileInputSource(f));
         const ScopedLock l(lock);
@@ -372,6 +449,9 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
     void saveScene(File f)
     {
         XmlElement root("Scene");
+        root.setAttribute("cut",cut);root.setAttribute("resume",resume);root.setAttribute("gap",gap);
+        root.setAttribute("bars",bars);root.setAttribute("amount",amount.getText());root.setAttribute("tempo",tempo.getText());
+        root.setAttribute("moodA",moodA.getText());root.setAttribute("moodB",moodB.getText());
         root.setAttribute("file",sound.getFullPathName());root.setAttribute("a",scene.a);root.setAttribute("b",scene.b);
         for(int i=0;i<2;++i){
             root.setAttribute("db"+String(i),(double)tracks[i].db.load());
@@ -392,7 +472,13 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
             if(!File::isAbsolutePath(path)||!loadSound(File(path)))return;
         }else{play(false);transport.setSource(nullptr);reader.reset();wave.clear();sound=File();seek(0);}
         const ScopedLock l(lock);
-        if(path.isEmpty())scene=Scene{};
+        if(path.isEmpty()){scene=Scene{};defaults();}
+        bars=root->getBoolAttribute("bars");
+        amount.setText(root->getStringAttribute("amount","10"),false);tempo.setText(root->getStringAttribute("tempo","92"),false);
+        moodA.setText(root->getStringAttribute("moodA"),false);moodB.setText(root->getStringAttribute("moodB"),false);
+        if(reader && root->getDoubleAttribute("gap")>0)
+            edit(root->getDoubleAttribute("cut"),root->getDoubleAttribute("resume"),root->getDoubleAttribute("gap"));
+        controls();
         for(int i=0;i<2;++i){
             double v=root->getDoubleAttribute("db"+String(i));
             fader[i].setValue(std::isfinite(v)?jlimit(-60.,12.,v):0.,sendNotificationSync);
@@ -401,7 +487,7 @@ class Studio final : public AudioAppComponent, private Timer, public FileDragAnd
         }
         refreshMix();
         double a=root->getDoubleAttribute("a"),b=root->getDoubleAttribute("b");
-        if(a>=0 && b<=scene.length && b-a>=.05){scene.a=a;scene.b=b;}
+        if(a>=0 && b<=scene.length+.000001 && b-a>=.04999 && (!gap || (a<=cut && b>=cut+gap))){scene.a=a;scene.b=b;}
         std::vector<PointGain> points;
         for(auto* e:root->getChildIterator()){
             auto t=e->getDoubleAttribute("t"),v=e->getDoubleAttribute("v");
@@ -569,10 +655,11 @@ public:
         title.onTextChange=[this]{if(selected>=0)scene.marks[(size_t)selected].label=title.getText();};
         instruction.onTextChange=[this]{if(selected>=0)scene.marks[(size_t)selected].note=instruction.getText();};
         select(-1);
+        transitionControls();
         button("astra","Astra-Test",[this]{
             DialogWindow::LaunchOptions o;
-            o.content.setOwned(new ScaledView(new probe::Panel(sound,scene.a,scene.b),660,433));
-            o.dialogTitle="STROMCARPENTER  /  Codex";
+            o.content.setOwned(new ScaledView(new probe::Panel(sound,scene.a,scene.b-shift()),660,433));
+            o.escapeKeyTriggersCloseButton=true;o.dialogTitle="STROMCARPENTER  /  Codex";
             o.dialogBackgroundColour=panel;o.useNativeTitleBar=true;o.resizable=true;
             o.launchAsync()->setResizeLimits(540,370,8192,8192);
         });
@@ -594,8 +681,8 @@ public:
         button("loop","Loop",[this]{const ScopedLock l(lock);loop=!loop;accent("loop",loop);if(loop&&running)seek(scene.a);});
         button("mark","+ Marker",[this]{mark(pos);});
         button("delete",String(L"Löschen"),[this]{if(selected>=0){scene.marks.erase(scene.marks.begin()+selected);select(-1);}});
-        button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(scene.b-.05,pos.load());});
-        button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(scene.a+.05,pos.load());});
+        button("start","Start setzen",[this]{const ScopedLock l(lock);scene.a=jmin(gap?cut:scene.b-.05,pos.load());});
+        button("end","Ende setzen",[this]{const ScopedLock l(lock);scene.b=jmax(gap?cut+gap:scene.a+.05,pos.load());});
         button("+","+",[this]{setZoom(zoom*2);});button("-",String(L"−"),[this]{setZoom(zoom/2);});
         button("scan","VST3 suchen",[this]{standardScan();});
         button("folder","+ Ordner",[this]{choose(1);});
@@ -687,6 +774,7 @@ public:
         place("astra",w-691,20,100);place("audio",w-583,20,105);place("open",w-470,20,79);place("save",w-383,20,92);place("rack",w-283,20,135);place("load",w-140,20,114);
         place("play",26,88,73);place("stop",107,88,73);place("loop",188,88,73);
         mixLayout();
+        for(auto* ed:{&amount,&tempo,&moodA,&moodB})ed->setVisible(!openRack);
         title.setVisible(!openRack);instruction.setVisible(!openRack);
         if(openRack){
             place("scan",w-383,88,118);place("folder",w-257,88,99);place("store",w-150,88,124);
@@ -696,6 +784,10 @@ public:
                 place("test"+k,w-330,y,85);place("cue"+k,w-237,y,101);place("remove"+k,w-128,y,102);
             }
         }else{
+            place("cut",414,88,115);
+            amount.setBounds(90,555,66,34);place("unit",162,555,100);tempo.setBounds(310,555,62,34);
+            place("apply",380,555,114);place("hear",502,555,100);
+            moodA.setBounds(618,555,186,34);moodB.setBounds(828,555,186,34);
             place("start",w-503,88,110);place("end",w-385,88,110);place("mark",w-267,88,101);
             place("-",w-112,88,39);place("+",w-65,88,39);
             title.setBounds(26,508,210,35);instruction.setBounds(244,508,w-378,35);place("delete",w-126,508,100);
@@ -707,8 +799,9 @@ public:
         auto text=[&](String s,int px,int y,int w,Colour col,float size=15){
             g.setColour(col);g.setFont(FontOptions(size));g.drawText(s,px,y,w,26,Justification::centredLeft);
         };
-        text("STROMCARPENTER",26,13,300,gold,23);
-        text("ANALOG HORROR SCORING SYSTEM    /    0.2.4 DEV",27,37,310,mint,12);
+        g.setColour(Colours::white);g.drawImageWithin(logo,20,9,55,55,RectanglePlacement::centred,true);
+        g.setFont(brand);g.drawText("STROMCARPENTER",84,11,260,30,Justification::centredLeft);
+        text("ANALOG HORROR SCORING SYSTEM    /    0.3.0 DEV",85,37,259,mint,11);
         text(String(pos.load(),3)+" s",280,91,144,gold,21);
         if(openRack){
             mixPaint(g);
@@ -720,18 +813,43 @@ public:
         text("MARKER",40,196,105,gold);mixPaint(g);
         text(String(L"INTENSITÄT"),40,413,110,gold);
         text(String(scene.a,2)+String(L" – ")+String(scene.b,2)+" s",40,445,110,Colours::silver,12);
-        text(String(L"S   Solo    M   Mute      Doppelklick auf Regler   0 dB      Leertaste   Play / Pause      Taste M   Marker      L   Loop"),26,559,getWidth()-60,Colours::silver,14);
+        text("Pause",26,559,60,mint);text("BPM",270,559,40,mint);text(String(L"→"),809,559,19,mint);
+        text("Musik   "+String(scene.b-scene.a,2)+" s",40,153,190,gold,17);
+        if(gap)text(String(cut-scene.a,2)+" + "+String(gap,2)+" + "+String(scene.b-cut-gap,2)+" s",40,174,193,mint,13);
         g.reduceClipRegion(left(),149,width()+1,340);
         for(int i=0;i<=10;i++){
             float xx=float(left()+i*width()/10);g.setColour(Colours::white.withAlpha(.08f));g.drawVerticalLine((int)xx,149,489);
             text(String(seconds(xx),2),int(xx)+4,154,90,Colours::silver,13);
         }
-        if(reader){g.setColour(mint);wave.drawChannels(g,{left(),233,width(),95},scroll,scroll+scene.length/zoom,1.f);}
+        if(reader){
+            auto part=[&](double start,double end,double offset){
+                auto a=jmax(scroll,start),b=jmin(scroll+scene.length/zoom,end);
+                if(b<=a || roundToInt(x(b))<=roundToInt(x(a)))return;
+                g.setColour(mint);
+                wave.drawChannels(g,{roundToInt(x(a)),233,roundToInt(x(b))-roundToInt(x(a)),95},a-offset,b-offset,1.f);
+            };
+            if(!gap)part(0,scene.length,0);
+            else{
+                part(0,cut,0);part(cut+gap,scene.length,shift());
+                int l=roundToInt(x(cut)),r=roundToInt(x(cut+gap));
+                g.setColour(mint.withAlpha(.12f));g.fillRect(l,225,r-l,107);
+                g.setColour(mint);g.fillRect(l-2,225,4,107);g.fillRect(r-2,225,4,107);
+                text("CUT A",l-48,225,47,mint,13);text("CUT B",r+5,225,47,mint,13);
+                if(r-l>62)text(String(gap,2)+" s",(l+r)/2-25,268,68,mint);
+                if(drag==-6 || drag==-7){
+                    g.setColour(Colours::white);g.drawVerticalLine(roundToInt(x(preview)),225,332);
+                }
+            }
+        }
         else text("WAV, MP3, FLAC oder AIFF hier ablegen",left()+20,265,width()-50,mint,19);
         g.setColour(gold.withAlpha(.14f));g.fillRect(x(scene.a),337.f,x(scene.b)-x(scene.a),146.f);
         g.setColour(gold);for(auto t:{scene.a,scene.b})g.fillRect(x(t)+(t==scene.a?0.f:-10.f),337.f,10.f,46.f);
+        if(x(scene.b)-x(scene.a)>160){
+            text("MUSIC IN",int(x(scene.a))+14,335,70,gold,12);
+            text("MUSIC OUT",int(x(scene.b))-80,335,70,gold,12);
+        }
         int count=0;for(auto& s:rack)if(s.enabled)count++;
-        text(count?String(count)+String(L" Haltetöne"):"Halteton im Rack aktivieren",(int)x(scene.a)+16,347,jmax(0,int(x(scene.b)-x(scene.a))-32),gold);
+        text(count?String(count)+String(L" Haltetöne"):"Halteton im Rack aktivieren",(int)x(scene.a)+16,355,jmax(0,int(x(scene.b)-x(scene.a))-32),gold);
         for(int i=0;i<(int)scene.marks.size();i++){
             auto& m=scene.marks[(size_t)i];int xx=(int)x(m.t);
             text(m.label,xx+4,193,142,i==selected?gold:Colours::white);
@@ -748,6 +866,9 @@ public:
         grabKeyboardFocus();drag=-1;
         if(openRack||e.x<left()||e.y<149||e.y>489)return;
         auto t=seconds((float)e.x);const ScopedLock l(lock);
+        if(gap && e.y>=225 && e.y<=332 && jmin(std::abs(x(cut)-e.x),std::abs(x(cut+gap)-e.x))<12){
+            play(false);drag=e.x<x(cut+gap/2)?-6:-7;preview=drag==-6?cut:cut+gap;return;
+        }
         if(e.y>=390){
             for(int i=1;i<(int)scene.curve.size()-1;i++){
                 auto q=scene.curve[(size_t)i];
@@ -771,11 +892,22 @@ public:
         }else drag=-5;
         mouseDrag(e);
     }
+    void mouseUp(const MouseEvent&) override{
+        int d=drag;drag=-1;
+        if(d==-6 && preview!=cut)edit(preview,resume,gap);
+        if(d==-7 && preview!=cut+gap)edit(cut,jmax(cut,preview-shift()),gap);
+    }
     double markerOffset=0;
     void mouseDrag(const MouseEvent& e) override{
         const ScopedLock l(lock);double t=seconds((float)e.x);
-        if(drag==-2)scene.a=jmin(scene.b-.05,t);
-        if(drag==-3)scene.b=jmax(scene.a+.05,t);
+        if(drag==-6)preview=jmin(resume,t);
+        if(drag==-7)preview=jmax(cut+shift(),t);
+        if(drag==-6 || drag==-7){
+            double removed=drag==-6?resume-preview:preview-shift()-cut;
+            status(String(L"Aus dem Original überspringen   ")+String(removed,3)+" s");
+        }
+        if(drag==-2)scene.a=jmin(gap?cut:scene.b-.05,t);
+        if(drag==-3)scene.b=jmax(gap?cut+gap:scene.a+.05,t);
         if(drag==-4&&selected>=0)scene.marks[(size_t)selected].t=jlimit(0.,scene.length,t-markerOffset);
         if(drag==-5)seek(t);
         if(drag>0&&drag+1<(int)scene.curve.size()){
@@ -788,7 +920,7 @@ class App final:public JUCEApplication
 {
     std::unique_ptr<DocumentWindow> window;
     struct Window:DocumentWindow{
-        Window():DocumentWindow("STROMCARPENTER 0.2.4 DEV",ink,allButtons){
+        Window():DocumentWindow("STROMCARPENTER 0.3.0 DEV",ink,allButtons){
             setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(780,480,16384,16384);
             setContentOwned(new ScaledView(new Studio(),1040,640),false);
             auto area=Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
@@ -802,13 +934,14 @@ class App final:public JUCEApplication
     };
 public:
     const String getApplicationName() override{return "STROMCARPENTER";}
-    const String getApplicationVersion() override{return "0.2.4";}
+    const String getApplicationVersion() override{return "0.3.0";}
     void initialise(const String&) override{
         auto args=getCommandLineParameterArray();
 #if JUCE_WINDOWS
         if(args[0]=="--probe-mock"){setApplicationReturnValue(probe::mockServer());quit();return;}
 #endif
         if(args[0]=="--selftest"){
+            if(!TransitionSource::check() || !ImageCache::getFromMemory(BinaryData::stromschlaglogo_png,BinaryData::stromschlaglogo_pngSize).isValid() || Typeface::createSystemTypefaceFor(BinaryData::selawkb_ttf,BinaryData::selawkb_ttfSize)==nullptr){setApplicationReturnValue(7);quit();return;}
 #if JUCE_WINDOWS
             probe::Worker test;
             test.exe=File::getSpecialLocation(File::currentExecutableFile);test.mock=true;

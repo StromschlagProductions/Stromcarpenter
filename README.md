@@ -1,7 +1,18 @@
 # STROMCARPENTER
-Analog Horror Scoring System · 0.2.4 DEV · Windows x64
+Analog Horror Scoring System · 0.3.0 DEV · Windows x64
 
 Ein eigenständiger VST3-Host für kurze Hörspielszenen. Die Version dient zum Testen von Instrumenten, Timing und Lautstärkeverläufen. Sie erzeugt noch keine Kompositionen.
+
+## Szenenwechsel ausprobieren
+
+1. Hörspiel laden. In der Wellenform auf das Ende von Szene A klicken.
+2. Unten die Pause einstellen. Ein Klick auf **Sekunden** wechselt zu ganzen Takten im 4/4-Takt mit BPM. **Schnitt** fügt die Pause ein. Spätere Änderungen mit **Übernehmen** bestätigen.
+3. Bereits vorhandene Stille lässt sich auslassen. Den mintfarbenen Strich **CUT B** nach rechts bis zum hörbaren Beginn von B ziehen und loslassen. Die ausgesparte Zeit steht beim Ziehen unten. B rückt beim Loslassen an das Ende der gewählten Pause. **CUT A** nach links ziehen, um zusätzlich das Ende von A zu kürzen. Zum Korrigieren jeweils in Gegenrichtung ziehen. **Schnitt weg** stellt die Originalaufnahme wieder her.
+4. Die goldenen Griffe **MUSIC IN** und **MUSIC OUT** steuern die Überlappungen. Vorgabe sind bis zu vier Sekunden vor und acht Sekunden nach der Pause. Links steht die Musikdauer mit allen drei Anteilen.
+5. Im Instrumentenrack einen Halteton aktivieren. Zurück in der Timeline **Anhören** drücken. **Loop** wiederholt den Musikbereich. Ohne Halteton ist die Pause still.
+6. **Speichern** hält den Schnitt und die beiden Stimmungen in einer .carpenter-Datei fest. Die Stimmungen und Markertexte dienen vorerst als Notizen. Pro Datei ist ein Schnitt möglich. Die Audiodatei bleibt unverändert. Der Astra-Test verwendet weiterhin das Original inklusive eventuell übersprungener Stille.
+
+Logo und Selawik Bold stammen aus Stromclip. Die Lizenz der Schrift liegt als OFL.txt bei.
 
 ## Astra-Test (experimentell)
 

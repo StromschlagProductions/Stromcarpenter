@@ -19,6 +19,8 @@ jobs:
           exit $p.ExitCode
       - uses: actions/upload-artifact@v4
         with:
-          name: STROMCARPENTER-0.2.4-DEV-Windows-x64
-          path: build/Carpenter_artefacts/Release/STROMCARPENTER.exe
+          name: STROMCARPENTER-0.3.0-DEV-Windows-x64
+          path: |
+            build/Carpenter_artefacts/Release/STROMCARPENTER.exe
+            build/Carpenter_artefacts/Release/OFL.txt
           if-no-files-found: error
