@@ -1,0 +1,17 @@
+/build*/
+/.vs/
+*.user
+*.carpenter
+*.strom
+*.wav
+*.aif*
+*.mp3
+*.flac
+*.mid
+*.vst3
+*.vstpreset
+*.dll
+*.exe
+*.zip
+*.xml
+.env*
